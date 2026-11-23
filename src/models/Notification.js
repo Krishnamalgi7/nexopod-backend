@@ -18,7 +18,7 @@ const notificationSchema = new mongoose.Schema(
 
     type: {
       type: String,
-      enum: ["new_booking", "booking_completed"],
+      enum: ["new_booking", "booking_completed", "booking_cancelled"],
       required: true,
     },
 

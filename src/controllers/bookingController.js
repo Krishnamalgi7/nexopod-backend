@@ -4,6 +4,7 @@ const Store = require("../models/Store");
 const { getIO } = require("../config/socket");
 const Customer = require("../models/Customer");
 const Notification = require("../models/Notification");
+const CustomerNotification = require("../models/CustomerNotification");
 
 const notifyStoreBooking = (event, booking, customerName) => {
   try {
@@ -28,15 +29,22 @@ const createStoreNotification = async (event, booking, customerName) => {
 
   try {
     const isNewBooking = event === "new_booking";
+    const isCancelled = event === "booking_cancelled";
 
     await Notification.create({
       storeId: booking.storeId,
       bookingId: booking._id,
       type: event,
-      title: isNewBooking ? "New Booking" : "Booking Completed",
+      title: isNewBooking
+        ? "New Booking"
+        : isCancelled
+          ? "Booking Cancelled"
+          : "Booking Completed",
       message: isNewBooking
         ? `${name} booked ${booking.service}.`
-        : `${name}'s ${booking.service} booking has been completed.`,
+        : isCancelled
+          ? `${name} cancelled their ${booking.service} booking.`
+          : `${name}'s ${booking.service} booking has been completed.`,
     });
   } catch (error) {
     console.error(
@@ -389,7 +397,6 @@ const createPickMeLaterBooking = async (req, res) => {
   }
 };
 
-
 // Get cursor-paginated bookings grouped by service for the authenticated Shop Owner's store.
 const getShopOwnerBookings = async (req, res) => {
   try {
@@ -398,11 +405,7 @@ const getShopOwnerBookings = async (req, res) => {
     const cursor = req.query.cursor;
 
     // Validate pagination parameters.
-    if (
-      !Number.isInteger(limit) ||
-      limit < 1 ||
-      limit > 50
-    ) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
       return res.status(400).json({
         success: false,
         message: "Invalid pagination parameters.",
@@ -524,11 +527,11 @@ const getShopOwnerBookings = async (req, res) => {
     });
 
     const phoneChargingBookings = bookingsWithActions.filter(
-      (booking) => booking.service === "Phone Charging"
+      (booking) => booking.service === "Phone Charging",
     );
 
     const pickMeLaterBookings = bookingsWithActions.filter(
-      (booking) => booking.service === "Pick Me Later"
+      (booking) => booking.service === "Pick Me Later",
     );
 
     const phoneChargingCount =
@@ -539,7 +542,7 @@ const getShopOwnerBookings = async (req, res) => {
 
     const totalBookings = serviceCounts.reduce(
       (total, item) => total + item.total,
-      0
+      0,
     );
 
     // Build the cursor from the last booking returned.
@@ -572,10 +575,7 @@ const getShopOwnerBookings = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error(
-      "[Booking] Failed to fetch store bookings:",
-      error.message
-    );
+    console.error("[Booking] Failed to fetch store bookings:", error.message);
 
     return res.status(500).json({
       success: false,
@@ -583,8 +583,6 @@ const getShopOwnerBookings = async (req, res) => {
     });
   }
 };
-
-
 
 // Update a booking's status from the Shop Owner app.
 const updatePhoneChargingBookingStatus = async (req, res) => {
@@ -821,6 +819,133 @@ const getCustomerBookings = async (req, res) => {
   }
 };
 
+// Cancel a confirmed booking from the Customer app.
+const cancelCustomerBooking = async (req, res) => {
+  try {
+    const { bookingId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(bookingId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid booking ID.",
+      });
+    }
+
+    const booking = await Booking.findOne({
+      _id: bookingId,
+      customerId: req.customer._id,
+    });
+
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        message: "Booking not found.",
+      });
+    }
+
+    if (booking.status !== "confirmed") {
+      return res.status(409).json({
+        success: false,
+        message: "Only confirmed bookings can be cancelled.",
+      });
+    }
+
+    if (booking.startAt <= new Date()) {
+      return res.status(400).json({
+        success: false,
+        message: "Bookings can only be cancelled before their start time.",
+      });
+    }
+
+    const updatedBooking = await Booking.findOneAndUpdate(
+      {
+        _id: booking._id,
+        customerId: req.customer._id,
+        status: "confirmed",
+        startAt: { $gt: new Date() },
+      },
+      {
+        $set: { status: "cancelled" },
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    );
+
+    if (!updatedBooking) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "Booking could not be cancelled. Please refresh and try again.",
+      });
+    }
+
+    let customerName = "Customer";
+
+    const customer = await Customer.findById(req.customer._id)
+      .select("name")
+      .lean();
+
+    customerName = customer?.name || "Customer";
+
+    await createStoreNotification(
+      "booking_cancelled",
+      updatedBooking,
+      customerName,
+    );
+
+    try {
+      await CustomerNotification.create({
+        customerId: req.customer._id,
+        bookingId: updatedBooking._id,
+        type: "booking_cancelled",
+        title: "Booking Cancelled",
+        message: `Your ${updatedBooking.service} booking has been cancelled successfully.`,
+      });
+    } catch (error) {
+      console.error(
+        "[Customer Notifications] Failed to save cancellation:",
+        error.message,
+      );
+    }
+
+    try {
+      getIO()
+        .to(`customer:${req.customer._id}`)
+        .emit("booking_cancelled", {
+          booking: {
+            id: updatedBooking._id,
+            service: updatedBooking.service,
+            startAt: updatedBooking.startAt,
+            status: updatedBooking.status,
+          },
+          message: "Your booking has been cancelled successfully.",
+        });
+    } catch (error) {
+      console.error(
+        "[Socket] Customer cancellation notification failed:",
+        error.message,
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Booking cancelled successfully.",
+      data: {
+        booking: updatedBooking,
+      },
+    });
+  } catch (error) {
+    console.error("[Booking] Customer cancellation failed:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to cancel booking.",
+    });
+  }
+};
+
 // Get booked Pick Me Later storage times for a selected date.
 const getPickMeLaterAvailability = async (req, res) => {
   try {
@@ -919,4 +1044,5 @@ module.exports = {
   getCustomerBookings,
   createPickMeLaterBooking,
   getPickMeLaterAvailability,
+  cancelCustomerBooking,
 };

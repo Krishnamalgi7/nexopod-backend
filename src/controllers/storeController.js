@@ -6,7 +6,7 @@ const { getStoreImageFilePath } = require("../utils/storeImageUtils");
 const Store = require("../models/Store");
 const { compressAndSaveImage } = require("../utils/imageUtils");
 const uploadRoot = path.resolve("uploads/stores");
-const { disconnectStoreSockets } = require("../config/socket");
+const { getIO, disconnectStoreSockets } = require("../config/socket");
 
 const { createSlug, isValidGoogleMapsLink } = require("../utils/storeUtils");
 
@@ -514,6 +514,24 @@ const updateStoreStatus = async (req, res) => {
         success: false,
         message: "Store not found.",
       });
+    }
+
+    // Notify the Shop Owner about the status change.
+    try {
+      getIO()
+        .to(`store:${updatedStore._id}`)
+        .emit("store_status_updated", {
+          storeId: updatedStore._id,
+          isActive: updatedStore.isActive,
+          message: `Your store has been marked as ${
+            updatedStore.isActive ? "Active" : "Inactive"
+          } by Super Admin.`,
+        });
+    } catch (error) {
+      console.error(
+        "[Socket] Store status update notification failed:",
+        error.message,
+      );
     }
 
     if (!isActive) {

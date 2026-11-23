@@ -32,7 +32,7 @@ const bookingSchema = new mongoose.Schema(
     // Track the booking and charging session status.
     status: {
       type: String,
-      enum: ["confirmed", "in_progress", "completed"],
+      enum: ["confirmed", "in_progress", "completed", "cancelled"],
       default: "confirmed",
     },
   },

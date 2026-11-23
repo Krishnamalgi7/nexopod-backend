@@ -31,13 +31,12 @@ const sendShopOwnerOtp = async (req, res) => {
     // 4. Confirm the number belongs to an active store.
     const store = await Store.findOne({
       contactNumber: phone.trim(),
-      isActive: true,
-    }).select("_id");
+    }).select("_id isActive");
 
     if (!store) {
       return res.status(403).json({
         success: false,
-        message: "This phone number is not authorized for an active store.",
+        message: "This phone number is not authorized for a store.",
       });
     }
 
@@ -140,10 +139,9 @@ const loginShopOwner = async (req, res) => {
       });
     }
 
-    // 11. Confirm the phone still belongs to an active store.
+    // 11. Confirm the phone belongs to an authorized store.
     const store = await Store.findOne({
       contactNumber: phone.trim(),
-      isActive: true,
     }).select("_id name contactNumber isActive");
 
     if (!store) {
@@ -151,7 +149,7 @@ const loginShopOwner = async (req, res) => {
 
       return res.status(403).json({
         success: false,
-        message: "This phone number is not authorized for an active store.",
+        message: "This phone number is not authorized for a store.",
       });
     }
 
@@ -177,10 +175,11 @@ const loginShopOwner = async (req, res) => {
       data: {
         token,
         store: {
-          id: store._id,
-          name: store.name,
-          contactNumber: store.contactNumber,
-        },
+  id: store._id,
+  name: store.name,
+  contactNumber: store.contactNumber,
+  isActive: store.isActive,
+},
       },
     });
   } catch (error) {
@@ -351,8 +350,6 @@ const getShopOwnerDashboard = async (req, res) => {
     });
   }
 };
-
-
 
 // Export Shop Owner controller functions.
 module.exports = {

@@ -5,6 +5,7 @@ const mongoose = require("mongoose");
 
 const Store = require("../models/Store");
 const SuperAdmin = require("../models/SuperAdmin");
+const Customer = require("../models/Customer");
 
 let io;
 
@@ -49,6 +50,30 @@ const initializeSocket = (httpServer) => {
         return next();
       }
 
+            // Customer authentication.
+      if (decoded.role === "customer") {
+        if (
+          !mongoose.Types.ObjectId.isValid(decoded.customerId) ||
+          typeof decoded.phone !== "string"
+        ) {
+          return next(new Error("Invalid Customer token."));
+        }
+
+        const customer = await Customer.findOne({
+          _id: decoded.customerId,
+          phone: decoded.phone,
+        }).select("_id");
+
+        if (!customer) {
+          return next(new Error("Customer account not found."));
+        }
+
+        socket.data.role = "customer";
+        socket.data.customerId = customer._id.toString();
+
+        return next();
+      }
+
       // Super Admin authentication.
       if (
         typeof decoded.userId !== "string" ||
@@ -80,6 +105,14 @@ const initializeSocket = (httpServer) => {
 
         console.log("[Socket] Super Admin connected.");
 
+        return;
+      }
+
+            // Customer joins their own notification room.
+      if (socket.data.role === "customer") {
+        socket.join(`customer:${socket.data.customerId}`);
+
+        console.log("[Socket] Customer connected to personal room.");
         return;
       }
 

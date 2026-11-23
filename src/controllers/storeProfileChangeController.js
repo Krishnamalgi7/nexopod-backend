@@ -9,7 +9,7 @@ const StoreProfileNotification = require("../models/StoreProfileNotification");
 
 const { compressAndSaveImage } = require("../utils/imageUtils");
 const { isValidGoogleMapsLink } = require("../utils/storeUtils");
-const { getIO } = require("../config/socket");
+const { getIO, disconnectStoreSockets } = require("../config/socket");
 
 const pendingRoot = path.resolve("private-uploads/pending-store-profile");
 
@@ -101,6 +101,44 @@ const submitStoreProfileChange = async (req, res) => {
     }
 
     const body = req.body || {};
+
+    // Inactive stores can submit only a reactivation request.
+    if (!store.isActive) {
+      const hasOtherFields = Object.keys(body).some(
+        (key) => key !== "isActive",
+      );
+
+      const hasUploadedFiles = Object.values(req.files || {}).some(
+        (files) => files.length > 0,
+      );
+
+      if (
+        (body.isActive !== true && body.isActive !== "true") ||
+        hasOtherFields ||
+        hasUploadedFiles
+      ) {
+        return res.status(403).json({
+          success: false,
+          message:
+            "Your store is inactive. You can only submit a reactivation request.",
+        });
+      }
+    }
+
+    let isActive = store.isActive;
+
+    if (body.isActive !== undefined) {
+      if (body.isActive === true || body.isActive === "true") {
+        isActive = true;
+      } else if (body.isActive === false || body.isActive === "false") {
+        isActive = false;
+      } else {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid store status. Expected true or false.",
+        });
+      }
+    }
 
     let services;
     let weeklyTimings;
@@ -337,6 +375,7 @@ const submitStoreProfileChange = async (req, res) => {
       weeklyTimings,
       image: proposedImage,
       images: proposedImages,
+      isActive,
     };
 
     // Validate the proposed snapshot against the actual Store schema.
@@ -348,7 +387,6 @@ const submitStoreProfileChange = async (req, res) => {
     const validationError = validationStore.validateSync();
 
     if (validationError) {
-
       await cleanupPendingFiles(savedFiles, targetFolder);
 
       return res.status(400).json({
@@ -372,8 +410,14 @@ const submitStoreProfileChange = async (req, res) => {
       recipientRole: "superAdmin",
       recipientId: superAdmin?._id || null,
       type: "store_profile_submitted",
-      title: "Store profile update request",
-      message: `${store.name} has submitted store profile changes for verification.`,
+      title:
+        isActive !== store.isActive
+          ? "Store status change request"
+          : "Store profile update request",
+      message:
+        isActive !== store.isActive
+          ? `${store.name} has requested to change the store status to ${isActive ? "Active" : "Inactive"}.`
+          : `${store.name} has submitted store profile changes for verification.`,
     });
 
     // Notify connected Super Admins in real time.
@@ -402,21 +446,21 @@ const submitStoreProfileChange = async (req, res) => {
       },
     });
   } catch (error) {
-  // Remove the pending request if its submission failed.
-  if (changeRequest?._id) {
-    await StoreProfileChangeRequest.deleteOne({
-      _id: changeRequest._id,
-      status: "pending",
-    }).catch((cleanupError) => {
-      console.error(
-        "[StoreProfileChange] Request cleanup failed:",
-        cleanupError.message,
-      );
-    });
-  }
+    // Remove the pending request if its submission failed.
+    if (changeRequest?._id) {
+      await StoreProfileChangeRequest.deleteOne({
+        _id: changeRequest._id,
+        status: "pending",
+      }).catch((cleanupError) => {
+        console.error(
+          "[StoreProfileChange] Request cleanup failed:",
+          cleanupError.message,
+        );
+      });
+    }
 
-  // Clean up newly created files if submission fails.
-  await cleanupPendingFiles(savedFiles, targetFolder);
+    // Clean up newly created files if submission fails.
+    await cleanupPendingFiles(savedFiles, targetFolder);
 
     if (error.code === 11000) {
       return res.status(409).json({
@@ -438,11 +482,11 @@ const submitStoreProfileChange = async (req, res) => {
 const getMyStoreProfileChangeRequest = async (req, res) => {
   try {
     const request = await StoreProfileChangeRequest.findOne({
-      storeId: req.store._id,
-    })
-      .select("status rejectionReason createdAt reviewedAt")
-      .sort({ createdAt: -1 })
-      .lean();
+  storeId: req.store._id,
+})
+  .select("status rejectionReason createdAt reviewedAt proposedProfile.isActive")
+  .sort({ createdAt: -1 })
+  .lean();
 
     return res.status(200).json({
       success: true,

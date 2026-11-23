@@ -43,12 +43,16 @@ router.post("/send-otp", sendOtpLimiter, sendShopOwnerOtp);
 router.post("/login", verifyOtpLimiter, loginShopOwner);
 
 // Get authenticated Shop Owner's store details
-router.get("/me", shopOwnerVerify, getShopOwnerDetails);
+router.get(
+  "/me",
+  shopOwnerVerify.allowInactive,
+  getShopOwnerDetails,
+);
 
 // Submit store profile changes for Super Admin verification.
 router.post(
   "/profile-change-request",
-  shopOwnerVerify,
+  shopOwnerVerify.allowInactive,
   uploadStoreImages,
   submitStoreProfileChange,
 );
@@ -56,7 +60,7 @@ router.post(
 // Submit store name and image changes for Super Admin verification.
 router.post(
   "/me/profile-change-request",
-  shopOwnerVerify,
+  shopOwnerVerify.allowInactive,
   uploadStoreImages,
   submitStoreProfileChange,
 );
@@ -64,15 +68,23 @@ router.post(
 // Get the authenticated Shop Owner's latest profile-change request.
 router.get(
   "/profile-change-request/me",
-  shopOwnerVerify,
+  shopOwnerVerify.allowInactive,
   getMyStoreProfileChangeRequest,
 );
 
 // Get dashboard data for the authenticated Shop Owner.
-router.get("/dashboard", shopOwnerVerify, getShopOwnerDashboard);
+router.get(
+  "/dashboard",
+  shopOwnerVerify.allowInactive,
+  getShopOwnerDashboard,
+);
 
 // Get bookings for the authenticated Shop Owner's store.
-router.get("/bookings", shopOwnerVerify, getShopOwnerBookings);
+router.get(
+  "/bookings",
+  shopOwnerVerify.allowInactive,
+  getShopOwnerBookings,
+);
 
 // Update a Phone Charging booking's session status.
 router.patch(

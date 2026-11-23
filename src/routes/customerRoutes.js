@@ -10,7 +10,14 @@ const {
 
 const {
     getCustomerBookings,
+    cancelCustomerBooking,
 } = require("../controllers/bookingController");
+
+const {
+    getCustomerNotifications,
+    markCustomerNotificationRead,
+    markAllCustomerNotificationsRead,
+} = require("../controllers/customerNotificationController");
 
 const {
     sendOtpLimiter,
@@ -35,5 +42,33 @@ router.patch("/me", customerVerify, updateCustomerProfile);
 
 // Get the authenticated Customer's booking history.
 router.get("/bookings", customerVerify, getCustomerBookings);
+
+// Cancel a confirmed booking before its scheduled start time.
+router.patch(
+    "/bookings/:bookingId/cancel",
+    customerVerify,
+    cancelCustomerBooking
+);
+
+// Get Customer notifications.
+router.get(
+    "/notifications",
+    customerVerify,
+    getCustomerNotifications
+);
+
+// Mark one notification as read.
+router.patch(
+    "/notifications/:notificationId/read",
+    customerVerify,
+    markCustomerNotificationRead
+);
+
+// Mark all notifications as read.
+router.patch(
+    "/notifications/read-all",
+    customerVerify,
+    markAllCustomerNotificationsRead
+);
 
 module.exports = router;

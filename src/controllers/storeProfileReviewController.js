@@ -7,7 +7,7 @@ const StoreProfileChangeRequest = require("../models/StoreProfileChangeRequest")
 const StoreProfileNotification = require("../models/StoreProfileNotification");
 const Store = require("../models/Store");
 
-const { getIO } = require("../config/socket");
+const { getIO, disconnectStoreSockets } = require("../config/socket");
 
 const pendingRoot = path.resolve("private-uploads/pending-store-profile");
 const permanentRoot = path.resolve("uploads/stores");
@@ -175,12 +175,7 @@ const notifyShopOwner = async ({
 // Get store-profile requests with status filters, search and pagination.
 const getPendingStoreProfileRequests = async (req, res) => {
   try {
-    const {
-      status = "all",
-      search = "",
-      page = 1,
-      limit = 10,
-    } = req.query;
+    const { status = "all", search = "", page = 1, limit = 10 } = req.query;
 
     const allowedStatuses = ["all", "pending", "approved", "rejected"];
 
@@ -194,7 +189,7 @@ const getPendingStoreProfileRequests = async (req, res) => {
     const currentPage = Math.max(1, Number.parseInt(page, 10) || 1);
     const pageSize = Math.min(
       50,
-      Math.max(1, Number.parseInt(limit, 10) || 10)
+      Math.max(1, Number.parseInt(limit, 10) || 10),
     );
 
     const filter = {};
@@ -206,23 +201,18 @@ const getPendingStoreProfileRequests = async (req, res) => {
     const searchTerm = search.trim();
 
     if (searchTerm) {
-      const escapedSearch = searchTerm.replace(
-        /[.*+?^${}()|[\]\\]/g,
-        "\\$&"
-      );
+      const escapedSearch = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
       const matchingStores = await Store.find({
         name: { $regex: escapedSearch, $options: "i" },
       }).distinct("_id");
 
-      const searchConditions = [
-        { storeId: { $in: matchingStores } },
-      ];
+      const searchConditions = [{ storeId: { $in: matchingStores } }];
 
       if (mongoose.isValidObjectId(searchTerm)) {
         searchConditions.push(
           { _id: new mongoose.Types.ObjectId(searchTerm) },
-          { storeId: new mongoose.Types.ObjectId(searchTerm) }
+          { storeId: new mongoose.Types.ObjectId(searchTerm) },
         );
       }
 
@@ -231,10 +221,7 @@ const getPendingStoreProfileRequests = async (req, res) => {
 
     const [requests, total, statusCounts] = await Promise.all([
       StoreProfileChangeRequest.find(filter)
-        .populate(
-          "storeId",
-          "name contactNumber image isActive"
-        )
+        .populate("storeId", "name contactNumber image isActive")
         .sort({ createdAt: -1 })
         .skip((currentPage - 1) * pageSize)
         .limit(pageSize)
@@ -249,7 +236,7 @@ const getPendingStoreProfileRequests = async (req, res) => {
             [item]: await StoreProfileChangeRequest.countDocuments({
               status: item,
             }),
-          }))
+          })),
       ),
     ]);
 
@@ -273,7 +260,7 @@ const getPendingStoreProfileRequests = async (req, res) => {
   } catch (error) {
     console.error(
       "[Store Profile Review] Fetch requests failed:",
-      error.message
+      error.message,
     );
 
     return res.status(500).json({
@@ -282,7 +269,6 @@ const getPendingStoreProfileRequests = async (req, res) => {
     });
   }
 };
-
 
 // Get one request with its proposed details.
 const getStoreProfileRequestById = async (req, res) => {
@@ -297,11 +283,11 @@ const getStoreProfileRequestById = async (req, res) => {
     }
 
     const request = await StoreProfileChangeRequest.findById(requestId)
-  .populate(
-    "storeId",
-    "name contactNumber addressLink timings services weeklyTimings image images isActive",
-  )
-  .lean();
+      .populate(
+        "storeId",
+        "name contactNumber addressLink timings services weeklyTimings image images isActive",
+      )
+      .lean();
 
     if (!request) {
       return res.status(404).json({
@@ -464,6 +450,7 @@ const approveStoreProfileRequest = async (req, res) => {
       addressLink: store.addressLink,
       contactNumber: store.contactNumber,
       timings: store.timings,
+      isActive: store.isActive,
       services: [...(store.services || [])],
       weeklyTimings: store.weeklyTimings?.toObject?.() || store.weeklyTimings,
       image: store.image?.toObject?.() || store.image,
@@ -523,16 +510,28 @@ const approveStoreProfileRequest = async (req, res) => {
       await store.save();
       storeUpdated = true;
 
+      if (!store.isActive) {
+        disconnectStoreSockets(store._id.toString());
+      }
+
       claimedRequest.proposedProfile = proposedProfile;
       await claimedRequest.save();
+
+      const isStatusChangeRequest =
+        request.proposedProfile.isActive !== previousProfile.isActive;
 
       await notifyShopOwner({
         storeId: store._id,
         requestId: request._id,
         type: "store_profile_approved",
-        title: "Store profile changes approved",
-        message:
-          "Your store profile changes have been approved and are now active.",
+        title: isStatusChangeRequest
+          ? "Store status change approved"
+          : "Store profile changes approved",
+        message: isStatusChangeRequest
+          ? `Your store has been marked as ${
+              request.proposedProfile.isActive ? "Active" : "Inactive"
+            }.`
+          : "Your store profile changes have been approved and are now active.",
       });
 
       // Clean up pending files only after approval and notification succeed.
@@ -675,16 +674,27 @@ const rejectStoreProfileRequest = async (req, res) => {
       });
     }
 
+    const store = await Store.findById(request.storeId);
+
+    const isStatusChangeRequest =
+      store && request.proposedProfile.isActive !== store.isActive;
+
     // If notification creation fails, restore the request to pending.
     try {
       await notifyShopOwner({
         storeId: request.storeId,
         requestId: request._id,
         type: "store_profile_rejected",
-        title: "Store profile changes rejected",
-        message: reason
-          ? `Your store profile changes were rejected. Reason: ${reason}`
-          : "Your store profile changes were rejected. Please review and submit again.",
+        title: isStatusChangeRequest
+          ? "Store status change rejected"
+          : "Store profile changes rejected",
+        message: isStatusChangeRequest
+          ? reason
+            ? `Your request to change store status was rejected. Reason: ${reason}`
+            : "Your request to change store status was rejected."
+          : reason
+            ? `Your store profile changes were rejected. Reason: ${reason}`
+            : "Your store profile changes were rejected. Please review and submit again.",
       });
     } catch (notificationError) {
       await StoreProfileChangeRequest.updateOne(
