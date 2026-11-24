@@ -113,7 +113,7 @@ const isValidCalendarDate = (dateString) => {
 // Create a Phone Charging booking.
 const createPhoneChargingBooking = async (req, res) => {
   try {
-    const { storeId, startAt } = req.body;
+    const { storeId, startAt, endAt } = req.body;
 
     if (
       typeof storeId !== "string" ||
@@ -220,6 +220,22 @@ const createPhoneChargingBooking = async (req, res) => {
       });
     }
 
+    // Prevent a new booking while another Phone Charging session is active.
+    const activeBooking = await Booking.findOne({
+      storeId: store._id,
+      service: "Phone Charging",
+      status: "confirmed",
+      startAt: { $lte: new Date() },
+    }).select("_id");
+
+    if (activeBooking) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "Phone Charging is currently occupied. Please try again later.",
+      });
+    }
+
     // Save the booking; the database index prevents duplicate active times.
     const booking = await Booking.create({
       storeId: store._id,
@@ -316,6 +332,50 @@ const createPickMeLaterBooking = async (req, res) => {
       });
     }
 
+    if (
+      typeof endAt !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(
+        endAt,
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Provide a valid collection date and time with timezone.",
+      });
+    }
+
+    const selectedEndAt = new Date(endAt);
+
+    if (
+      Number.isNaN(selectedEndAt.getTime()) ||
+      !isValidCalendarDate(endAt.slice(0, 10)) ||
+      selectedEndAt.getUTCSeconds() !== 0 ||
+      selectedEndAt.getUTCMilliseconds() !== 0 ||
+      selectedEndAt <= selectedStartAt
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Collection time must be after the storage start time.",
+      });
+    }
+
+    // Keep the storage period within the same local calendar day.
+    if (
+      getLocalDateTime(selectedStartAt).day !==
+        getLocalDateTime(selectedEndAt).day ||
+      selectedStartAt.toLocaleDateString("en-CA", {
+        timeZone: TIME_ZONE,
+      }) !==
+        selectedEndAt.toLocaleDateString("en-CA", {
+          timeZone: TIME_ZONE,
+        })
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Storage and collection must be on the same day.",
+      });
+    }
+
     // Find an active store that offers Pick Me Later.
     const store = await Store.findOne({
       _id: storeId,
@@ -364,12 +424,30 @@ const createPickMeLaterBooking = async (req, res) => {
       });
     }
 
+    // Check whether another confirmed booking overlaps this storage period.
+    const overlappingBooking = await Booking.findOne({
+      storeId: store._id,
+      service: "Pick Me Later",
+      status: "confirmed",
+      startAt: { $lt: selectedEndAt },
+      endAt: { $gt: selectedStartAt },
+    }).select("_id");
+
+    if (overlappingBooking) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "This storage period is already booked. Please choose another time.",
+      });
+    }
+
     // Save the storage booking.
     const booking = await Booking.create({
       storeId: store._id,
       customerId: req.customer._id,
       service: "Pick Me Later",
       startAt: selectedStartAt,
+      endAt: selectedEndAt,
     });
 
     await createStoreNotification("new_booking", booking, req.customer.name);
@@ -498,8 +576,8 @@ const getShopOwnerBookings = async (req, res) => {
         booking.status === "confirmed"
       ) {
         nextAction = {
-          label: "Start Service",
-          status: "in_progress",
+          label: "End Service",
+          status: "completed",
         };
       } else if (
         booking.service === "Phone Charging" &&
@@ -597,7 +675,7 @@ const updatePhoneChargingBookingStatus = async (req, res) => {
       });
     }
 
-    if (!["in_progress", "completed"].includes(status)) {
+    if (status !== "completed") {
       return res.status(400).json({
         success: false,
         message: "Invalid booking status.",
@@ -618,11 +696,7 @@ const updatePhoneChargingBookingStatus = async (req, res) => {
     }
 
     if (booking.service === "Phone Charging") {
-      if (
-        (booking.status === "confirmed" && status !== "in_progress") ||
-        (booking.status === "in_progress" && status !== "completed") ||
-        booking.status === "completed"
-      ) {
+      if (booking.status !== "confirmed" || status !== "completed") {
         return res.status(409).json({
           success: false,
           message: "Invalid Phone Charging booking status transition.",
@@ -761,7 +835,7 @@ const getPhoneChargingAvailability = async (req, res) => {
     const bookings = await Booking.find({
       storeId: store._id,
       service: "Phone Charging",
-      status: { $in: ["confirmed", "in_progress"] },
+      status: "confirmed",
       startAt: {
         $gte: startOfDay,
         $lt: endOfDay,
@@ -776,7 +850,10 @@ const getPhoneChargingAvailability = async (req, res) => {
       message: "Phone Charging availability fetched successfully.",
       data: {
         date,
-        bookedTimes: bookings.map((booking) => booking.startAt),
+        bookedRanges: bookings.map((booking) => ({
+          startAt: booking.startAt,
+          endAt: booking.endAt,
+        })),
       },
     });
   } catch (error) {
@@ -1005,13 +1082,11 @@ const getPickMeLaterAvailability = async (req, res) => {
     const bookings = await Booking.find({
       storeId: store._id,
       service: "Pick Me Later",
-      status: { $in: ["confirmed", "in_progress"] },
-      startAt: {
-        $gte: startOfDay,
-        $lt: endOfDay,
-      },
+      status: "confirmed",
+      startAt: { $lt: endOfDay },
+      endAt: { $gt: startOfDay },
     })
-      .select("startAt -_id")
+      .select("startAt endAt -_id")
       .sort({ startAt: 1 })
       .lean();
 

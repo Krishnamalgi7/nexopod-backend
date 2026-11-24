@@ -7,6 +7,7 @@ const authRoutes = require("./routes/authRoutes");
 const storeRoutes = require("./routes/storeRoutes");
 const shopOwnerAuthRoutes = require("./routes/shopOwnerRoutes");
 const customerRoutes = require("./routes/customerRoutes");
+const roleAuthRoutes = require("./routes/roleAuthRoutes");
 const publicStoreRoutes = require("./routes/publicStoreRoutes");
 const bookingRoutes = require("./routes/bookingRoutes");
 
@@ -37,6 +38,8 @@ app.use(
 app.use("/api/shop-owners", shopOwnerAuthRoutes);
 
 app.use("/api/customers", customerRoutes);
+
+app.use("/api/role-auth", roleAuthRoutes);
 
 app.use("/api/public/stores", publicStoreRoutes);
 

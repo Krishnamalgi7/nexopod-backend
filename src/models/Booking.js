@@ -29,10 +29,16 @@ const bookingSchema = new mongoose.Schema(
       required: true,
     },
 
+        // Store the collection deadline for Pick Me Later bookings.
+    endAt: {
+      type: Date,
+      default: null,
+    },
+
     // Track the booking and charging session status.
     status: {
       type: String,
-      enum: ["confirmed", "in_progress", "completed", "cancelled"],
+      enum: ["confirmed", "completed", "cancelled"],
       default: "confirmed",
     },
   },
@@ -52,9 +58,7 @@ bookingSchema.index(
   {
     unique: true,
     partialFilterExpression: {
-      status: {
-        $in: ["confirmed", "in_progress"],
-      },
+      status: "confirmed",
     },
   },
 );
