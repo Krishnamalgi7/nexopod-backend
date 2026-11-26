@@ -4,6 +4,9 @@ const http = require("http");
 const app = require("./app");
 const connectDB = require("./config/db");
 const { initializeSocket } = require("./config/socket");
+const {
+    startPhoneChargingCompletionJob,
+} = require("./jobs/completeExpiredPhoneChargingBookings");
 
 const PORT = process.env.PORT || 5000;
 
@@ -19,6 +22,7 @@ initializeSocket(httpServer);
 const startServer = async () => {
     try {
         await connectDB();
+        startPhoneChargingCompletionJob();
 
         httpServer.listen(PORT, () => {
             console.log(`NexoPod server running on port ${PORT}`);

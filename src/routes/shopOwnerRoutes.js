@@ -86,7 +86,7 @@ router.get(
   getShopOwnerBookings,
 );
 
-// Update a Phone Charging booking's session status.
+// Mark a Pick Me Later booking as collected.
 router.patch(
   "/bookings/:bookingId/status",
   shopOwnerVerify,

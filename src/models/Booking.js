@@ -13,7 +13,44 @@ const bookingSchema = new mongoose.Schema(
     customerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Customer",
+      default: null,
+    },
+
+    customerName: {
+      type: String,
       required: true,
+      trim: true,
+      minlength: 2,
+      maxlength: 100,
+    },
+
+    customerPhone: {
+      type: String,
+      required: true,
+      trim: true,
+      match: /^[0-9]{10}$/,
+    },
+
+    // Store only the hashed booking PIN, never the plain PIN.
+    pinHash: {
+      type: String,
+      default: null,
+      select: false,
+    },
+
+    pinExpiresAt: {
+      type: Date,
+      default: null,
+    },
+
+    pinAttempts: {
+      type: Number,
+      default: 0,
+    },
+
+    pinUsedAt: {
+      type: Date,
+      default: null,
     },
 
     // Store the selected service.
@@ -29,7 +66,32 @@ const bookingSchema = new mongoose.Schema(
       required: true,
     },
 
-        // Store the collection deadline for Pick Me Later bookings.
+    // Physical charging slot selected by the customer.
+    slotNumber: {
+      type: Number,
+      min: 1,
+      max: 100,
+      required: function () {
+        return this.service === "Phone Charging";
+      },
+    },
+
+    // Customer-selected charging duration.
+    durationMinutes: {
+      type: Number,
+      enum: [15, 30, 45, 60],
+      required: function () {
+        return this.service === "Phone Charging";
+      },
+    },
+
+    // Calculated end time of the Phone Charging session.
+    serviceEndAt: {
+      type: Date,
+      default: null,
+    },
+
+    // Store the collection deadline for Pick Me Later bookings.
     endAt: {
       type: Date,
       default: null,
@@ -48,20 +110,15 @@ const bookingSchema = new mongoose.Schema(
   },
 );
 
-// Prevent duplicate active bookings for the same Store, service, and start time.
-bookingSchema.index(
-  {
-    storeId: 1,
-    service: 1,
-    startAt: 1,
-  },
-  {
-    unique: true,
-    partialFilterExpression: {
-      status: "confirmed",
-    },
-  },
-);
+// Support Phone Charging slot availability and time-overlap checks.
+bookingSchema.index({
+  storeId: 1,
+  service: 1,
+  slotNumber: 1,
+  status: 1,
+  startAt: 1,
+  serviceEndAt: 1,
+});
 
 // Index Customer booking history.
 bookingSchema.index({
@@ -74,6 +131,11 @@ bookingSchema.index({
   storeId: 1,
   createdAt: -1,
   _id: 1,
+});
+
+// Index bookings by their PIN expiry for verification.
+bookingSchema.index({
+  pinExpiresAt: 1,
 });
 
 // Create the Booking model.

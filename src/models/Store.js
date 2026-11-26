@@ -54,10 +54,39 @@ const storeSchema = new mongoose.Schema(
       trim: true,
     },
 
+    address: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 5,
+      maxlength: 250,
+    },
+
     contactNumber: {
       type: String,
       required: true,
       match: /^[0-9]{10}$/,
+    },
+
+    // Permanent public identifier used in the Store QR code.
+    storeCode: {
+      type: String,
+      unique: true,
+      sparse: true,
+      trim: true,
+      uppercase: true,
+    },
+
+    qrUrl: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+
+    qrImage: {
+      type: String,
+      default: null,
+      trim: true,
     },
 
     timings: {
@@ -73,6 +102,20 @@ const storeSchema = new mongoose.Schema(
       enum: ["Phone Charging", "Pick Me Later"],
       default: [],
     },
+
+    // Number of simultaneous Phone Charging sessions allowed.
+    phoneChargingCapacity: {
+      type: Number,
+      default: 6,
+      min: 1,
+      max: 100,
+    },
+
+    // Internal version field used to serialize simultaneous bookings.
+phoneChargingBookingVersion: {
+  type: Number,
+  default: 0,
+},
 
     weeklyTimings: {
       monday: {

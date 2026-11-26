@@ -84,7 +84,7 @@ const getPublicStores = async (req, res) => {
 
             Store.find(query)
                 .select(
-                    "name addressLink timings services weeklyTimings image images createdAt"
+                    "name address addressLink timings services weeklyTimings image images createdAt"
                 )
                 .sort({ createdAt: -1 })
                 .skip(skip)
@@ -146,7 +146,7 @@ const getPublicStoreById = async (req, res) => {
             ],
         })
             .select(
-                "name addressLink timings services weeklyTimings image images createdAt"
+                "name address addressLink timings services weeklyTimings image images createdAt"
             )
             .lean();
 
@@ -176,8 +176,54 @@ const getPublicStoreById = async (req, res) => {
     }
 };
 
+// Get an active Store using its permanent QR code.
+const getPublicStoreByCode = async (req, res) => {
+    try {
+        const storeCode = req.params.storeCode.trim().toUpperCase();
+
+        if (!/^[A-F0-9]{32}$/.test(storeCode)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid Store QR code.",
+            });
+        }
+
+        const store = await Store.findOne({
+            storeCode,
+            isActive: true,
+        })
+            .select(
+                "name address addressLink timings services weeklyTimings image images createdAt"
+            )
+            .lean();
+
+        if (!store) {
+            return res.status(404).json({
+                success: false,
+                message: "Store not found or currently unavailable.",
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            data: store,
+        });
+    } catch (error) {
+        console.error(
+            "[PublicStores] QR lookup failed:",
+            error.message
+        );
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to fetch Store details. Please try again.",
+        });
+    }
+};
+
 // 13. Export public Store controller functions.
 module.exports = {
     getPublicStores,
     getPublicStoreById,
+    getPublicStoreByCode,
 };

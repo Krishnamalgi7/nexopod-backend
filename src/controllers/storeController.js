@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const fs = require("fs/promises");
 const path = require("path");
 const { randomUUID } = require("crypto");
+const QRCode = require("qrcode");
 const { getStoreImageFilePath } = require("../utils/storeImageUtils");
 const Store = require("../models/Store");
 const { compressAndSaveImage } = require("../utils/imageUtils");
@@ -23,9 +24,26 @@ const DAYS = [
 
 const ALLOWED_SERVICES = ["Phone Charging", "Pick Me Later"];
 
-const validateStoreDetails = (data) => {
-  const { name, addressLink, contactNumber, timings, services, weeklyTimings } =
-    data;
+const validateStoreDetails = (data, requireAddress = false) => {
+  const {
+    name,
+    address,
+    addressLink,
+    contactNumber,
+    timings,
+    services,
+    weeklyTimings,
+  } = data;
+
+  if (
+    (requireAddress && typeof address !== "string") ||
+    (address !== undefined &&
+      (typeof address !== "string" ||
+        address.trim().length < 5 ||
+        address.trim().length > 250))
+  ) {
+    return "Shop address must contain between 5 and 250 characters.";
+  }
 
   if (timings !== undefined && typeof timings !== "string") {
     return "Store timings must be valid text.";
@@ -159,7 +177,7 @@ const createStore = async (req, res) => {
       });
     }
 
-    const validationError = validateStoreDetails(req.body);
+    const validationError = validateStoreDetails(req.body, true);
 
     if (validationError) {
       return res.status(400).json({
@@ -168,7 +186,7 @@ const createStore = async (req, res) => {
       });
     }
 
-    const { name, addressLink, contactNumber, timings } = req.body;
+    const { name, address, addressLink, contactNumber, timings } = req.body;
 
     const phoneAlreadyAssigned =
       await isContactNumberAlreadyAssigned(contactNumber);
@@ -241,10 +259,25 @@ const createStore = async (req, res) => {
       });
     }
 
+    const storeCode = randomUUID().replace(/-/g, "").toUpperCase();
+
+    const qrImageFileName = "store-qr.png";
+
+    await QRCode.toFile(path.join(storeFolder, qrImageFileName), storeCode, {
+      errorCorrectionLevel: "H",
+      width: 600,
+      margin: 2,
+    });
+
+    const qrImage = `/uploads/stores/${folderName}/${qrImageFileName}`;
+
     const store = await Store.create({
       name: name.trim(),
       addressLink: addressLink.trim(),
+      address: address.trim(),
       contactNumber: contactNumber.trim(),
+      storeCode,
+      qrImage,
       timings: timings?.trim() || "See weekly schedule",
       services,
       weeklyTimings,
@@ -580,7 +613,7 @@ const updateStoreDetails = async (req, res) => {
       });
     }
 
-    const { name, addressLink, contactNumber, timings } = req.body;
+    const { name, address, addressLink, contactNumber, timings } = req.body;
 
     // 3. Parse services.
     const services =
@@ -685,6 +718,9 @@ const updateStoreDetails = async (req, res) => {
 
     // 13. Update basic store details.
     existingStore.name = name.trim();
+    if (typeof address === "string") {
+  existingStore.address = address.trim();
+}
     existingStore.addressLink = addressLink.trim();
     existingStore.contactNumber = contactNumber.trim();
     existingStore.timings = timings?.trim() || "See weekly schedule";

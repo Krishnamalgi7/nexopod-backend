@@ -201,8 +201,8 @@ const getShopOwnerDetails = async (req, res) => {
     // 2. Fetch the store linked to the authenticated session.
     const store = await Store.findById(req.store._id)
       .select(
-        "name addressLink contactNumber timings services weeklyTimings image images isActive createdAt",
-      )
+  "name address addressLink contactNumber timings services weeklyTimings image images isActive createdAt storeCode qrImage",
+)
       .lean();
 
     // 3. Handle a store that no longer exists.

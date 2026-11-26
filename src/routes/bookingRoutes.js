@@ -11,11 +11,7 @@ const customerVerify = require("../middleware/customerVerify");
 const router = express.Router();
 
 // Create a Phone Charging booking.
-router.post(
-    "/phone-charging",
-    customerVerify,
-    createPhoneChargingBooking
-);
+router.post("/phone-charging", createPhoneChargingBooking);
 
 // Create a Pick Me Later storage booking.
 router.post(

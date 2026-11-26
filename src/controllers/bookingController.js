@@ -15,8 +15,12 @@ const notifyStoreBooking = (event, booking, customerName) => {
           id: booking._id,
           service: booking.service,
           startAt: booking.startAt,
+          serviceEndAt: booking.serviceEndAt,
           status: booking.status,
-          customerName: customerName || "Customer",
+          customerName: customerName || booking.customerName || "Customer",
+          customerPhone: booking.customerPhone,
+          slotNumber: booking.slotNumber,
+          durationMinutes: booking.durationMinutes,
         },
       });
   } catch (error) {
@@ -41,7 +45,9 @@ const createStoreNotification = async (event, booking, customerName) => {
           ? "Booking Cancelled"
           : "Booking Completed",
       message: isNewBooking
-        ? `${name} booked ${booking.service}.`
+        ? booking.service === "Phone Charging"
+          ? `${name} booked Phone Charging — Slot ${booking.slotNumber} for ${booking.durationMinutes} minutes.`
+          : `${name} booked ${booking.service}.`
         : isCancelled
           ? `${name} cancelled their ${booking.service} booking.`
           : `${name}'s ${booking.service} booking has been completed.`,
@@ -111,9 +117,18 @@ const isValidCalendarDate = (dateString) => {
 };
 
 // Create a Phone Charging booking.
+
 const createPhoneChargingBooking = async (req, res) => {
+  const session = await mongoose.startSession();
+
   try {
-    const { storeId, startAt, endAt } = req.body;
+    const {
+      storeId,
+      slotNumber,
+      durationMinutes,
+      customerName,
+      customerPhone,
+    } = req.body;
 
     if (
       typeof storeId !== "string" ||
@@ -126,58 +141,40 @@ const createPhoneChargingBooking = async (req, res) => {
     }
 
     if (
-      typeof startAt !== "string" ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(
-        startAt,
-      )
+      !Number.isInteger(slotNumber) ||
+      slotNumber < 1 ||
+      !Number.isInteger(durationMinutes) ||
+      ![15, 30, 45, 60].includes(durationMinutes)
     ) {
       return res.status(400).json({
         success: false,
-        message: "Provide a valid start date and time with timezone.",
+        message: "Select a valid slot and charging duration.",
       });
     }
 
-    const selectedStartAt = new Date(startAt);
-
-    if (Number.isNaN(selectedStartAt.getTime())) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid booking date and time.",
-      });
-    }
-
-    if (!isValidCalendarDate(startAt.slice(0, 10))) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid storage calendar date.",
-      });
-    }
-
-    // Require booking times to use exact minute precision.
     if (
-      selectedStartAt.getUTCSeconds() !== 0 ||
-      selectedStartAt.getUTCMilliseconds() !== 0
+      typeof customerName !== "string" ||
+      customerName.trim().length < 2 ||
+      customerName.trim().length > 100
     ) {
       return res.status(400).json({
         success: false,
-        message: "Booking time must be selected in exact minutes.",
+        message: "Enter a valid customer name.",
       });
     }
 
-    // Reject booking times that have already passed.
-    if (selectedStartAt <= new Date()) {
+    if (typeof customerPhone !== "string" || !/^\d{10}$/.test(customerPhone)) {
       return res.status(400).json({
         success: false,
-        message: "Please select a future booking time.",
+        message: "Enter a valid 10-digit phone number.",
       });
     }
 
-    // Find an active store that offers Phone Charging.
     const store = await Store.findOne({
       _id: storeId,
       services: "Phone Charging",
       $or: [{ isActive: true }, { isActive: { $exists: false } }],
-    }).select("weeklyTimings");
+    }).select("weeklyTimings phoneChargingCapacity");
 
     if (!store) {
       return res.status(404).json({
@@ -186,14 +183,29 @@ const createPhoneChargingBooking = async (req, res) => {
       });
     }
 
-    // Check the selected time against the store's weekly schedule.
+    const capacity = store.phoneChargingCapacity || 6;
+
+    if (slotNumber > capacity) {
+      return res.status(400).json({
+        success: false,
+        message: "Selected charging slot does not exist.",
+      });
+    }
+
+    // Charging starts immediately after successful confirmation.
+    const selectedStartAt = new Date();
+    const serviceEndAt = new Date(
+      selectedStartAt.getTime() + durationMinutes * 60 * 1000,
+    );
+
+    // Validate the current time against the store's weekly schedule.
     const localDateTime = getLocalDateTime(selectedStartAt);
     const dayTiming = store.weeklyTimings?.[localDateTime.day];
 
     if (!dayTiming || dayTiming.isClosed) {
       return res.status(400).json({
         success: false,
-        message: "The store is closed on the selected day.",
+        message: "The store is currently closed.",
       });
     }
 
@@ -213,60 +225,118 @@ const createPhoneChargingBooking = async (req, res) => {
       });
     }
 
-    if (selectedMinutes < openingMinutes || selectedMinutes >= closingMinutes) {
+    const serviceEndLocal = getLocalDateTime(serviceEndAt);
+    const serviceEndMinutes = getMinutes(serviceEndLocal.time);
+
+    if (
+      selectedMinutes < openingMinutes ||
+      serviceEndLocal.day !== localDateTime.day ||
+      serviceEndMinutes === null ||
+      serviceEndMinutes > closingMinutes
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Selected time is outside store operating hours.",
+        message: "Selected duration exceeds the store's operating hours.",
       });
     }
 
-    // Prevent a new booking while another Phone Charging session is active.
-    const activeBooking = await Booking.findOne({
-      storeId: store._id,
-      service: "Phone Charging",
-      status: "confirmed",
-      startAt: { $lte: new Date() },
-    }).select("_id");
+    let booking = null;
+    let storeUnavailable = false;
+    let slotOccupied = false;
 
-    if (activeBooking) {
-      return res.status(409).json({
-        success: false,
-        message:
-          "Phone Charging is currently occupied. Please try again later.",
-      });
-    }
+    await session.withTransaction(async () => {
+      // Serialize simultaneous booking attempts for this store.
+      const lockResult = await Store.updateOne(
+        {
+          _id: store._id,
+          services: "Phone Charging",
+          $or: [{ isActive: true }, { isActive: { $exists: false } }],
+        },
+        {
+          $inc: { phoneChargingBookingVersion: 1 },
+        },
+        { session },
+      );
 
-    // Save the booking; the database index prevents duplicate active times.
-    const booking = await Booking.create({
-      storeId: store._id,
-      customerId: req.customer._id,
-      service: "Phone Charging",
-      startAt: selectedStartAt,
+      if (lockResult.matchedCount === 0) {
+        storeUnavailable = true;
+        return;
+      }
+
+      // Check whether this physical slot overlaps another session.
+      const existingBooking = await Booking.findOne({
+        storeId: store._id,
+        service: "Phone Charging",
+        slotNumber,
+        status: "confirmed",
+        startAt: { $lt: serviceEndAt },
+        serviceEndAt: { $gt: selectedStartAt },
+      })
+        .session(session)
+        .select("_id");
+
+      if (existingBooking) {
+        slotOccupied = true;
+        return;
+      }
+
+      const createdBookings = await Booking.create(
+        [
+          {
+            storeId: store._id,
+            customerId: null,
+            customerName: customerName.trim(),
+            customerPhone,
+            service: "Phone Charging",
+            slotNumber,
+            durationMinutes,
+            startAt: selectedStartAt,
+            serviceEndAt,
+          },
+        ],
+        { session },
+      );
+
+      booking = createdBookings[0];
     });
 
-    await createStoreNotification("new_booking", booking, req.customer.name);
+    if (storeUnavailable) {
+      return res.status(404).json({
+        success: false,
+        message: "Store is unavailable for Phone Charging.",
+      });
+    }
+
+    if (slotOccupied) {
+      return res.status(409).json({
+        success: false,
+        message: "This charging slot is already occupied.",
+      });
+    }
+
+    if (!booking) {
+      return res.status(500).json({
+        success: false,
+        message: "Unable to confirm the charging session.",
+      });
+    }
+
+    await createStoreNotification("new_booking", booking, customerName.trim());
 
     return res.status(201).json({
       success: true,
-      message: "Phone Charging booking created successfully.",
+      message: "Phone Charging session started successfully.",
       data: booking,
     });
   } catch (error) {
-    // Handle simultaneous booking attempts for the same start time.
-    if (error.code === 11000) {
-      return res.status(409).json({
-        success: false,
-        message:
-          "This start time is already booked. Please choose another time.",
-      });
-    }
-
     console.error("[Booking] Phone Charging booking failed:", error.message);
 
     return res.status(500).json({
       success: false,
       message: "Unable to create booking. Please try again.",
     });
+  } finally {
+    await session.endSession();
   }
 };
 
@@ -481,6 +551,7 @@ const getShopOwnerBookings = async (req, res) => {
     const limit = Number(req.query.limit || 20);
     const service = req.query.service || "all";
     const cursor = req.query.cursor;
+    const bookingId = req.query.bookingId;
 
     // Validate pagination parameters.
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
@@ -506,8 +577,23 @@ const getShopOwnerBookings = async (req, res) => {
       query.service = service;
     }
 
+    // Filter by an exact Booking ID when provided.
+    if (bookingId !== undefined) {
+      if (
+        typeof bookingId !== "string" ||
+        !mongoose.Types.ObjectId.isValid(bookingId)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid booking ID.",
+        });
+      }
+
+      query._id = new mongoose.Types.ObjectId(bookingId);
+    }
+
     // Validate and apply the pagination cursor.
-    if (cursor !== undefined) {
+    if (cursor !== undefined && bookingId === undefined) {
       if (typeof cursor !== "string") {
         return res.status(400).json({
           success: false,
@@ -567,27 +653,11 @@ const getShopOwnerBookings = async (req, res) => {
     const hasNextPage = fetchedBookings.length > limit;
     const bookings = fetchedBookings.slice(0, limit);
 
-    // Calculate the next action on the backend.
     const bookingsWithActions = bookings.map((booking) => {
       let nextAction = null;
 
+      // Only Pick Me Later requires a Shop Owner completion action.
       if (
-        booking.service === "Phone Charging" &&
-        booking.status === "confirmed"
-      ) {
-        nextAction = {
-          label: "End Service",
-          status: "completed",
-        };
-      } else if (
-        booking.service === "Phone Charging" &&
-        booking.status === "in_progress"
-      ) {
-        nextAction = {
-          label: "Complete Service",
-          status: "completed",
-        };
-      } else if (
         booking.service === "Pick Me Later" &&
         booking.status === "confirmed"
       ) {
@@ -599,7 +669,8 @@ const getShopOwnerBookings = async (req, res) => {
 
       return {
         ...booking,
-        customerName: booking.customerId?.name || "Customer",
+        customerName:
+          booking.customerName || booking.customerId?.name || "Customer",
         nextAction,
       };
     });
@@ -685,7 +756,7 @@ const updatePhoneChargingBookingStatus = async (req, res) => {
     const booking = await Booking.findOne({
       _id: bookingId,
       storeId: req.store._id,
-      service: { $in: ["Phone Charging", "Pick Me Later"] },
+      service: "Pick Me Later",
     });
 
     if (!booking) {
@@ -776,7 +847,7 @@ const updatePhoneChargingBookingStatus = async (req, res) => {
   }
 };
 
-// Get booked Phone Charging start times for a selected date.
+// slot based 26-11-26
 const getPhoneChargingAvailability = async (req, res) => {
   try {
     const { storeId } = req.params;
@@ -816,7 +887,7 @@ const getPhoneChargingAvailability = async (req, res) => {
       _id: storeId,
       services: "Phone Charging",
       $or: [{ isActive: true }, { isActive: { $exists: false } }],
-    }).select("_id");
+    }).select("_id phoneChargingCapacity");
 
     if (!store) {
       return res.status(404).json({
@@ -825,6 +896,8 @@ const getPhoneChargingAvailability = async (req, res) => {
       });
     }
 
+    const capacity = store.phoneChargingCapacity || 6;
+
     // Calculate the selected date boundaries in India time.
     const startOfDay = new Date(
       Date.UTC(year, month - 1, day) - 330 * 60 * 1000,
@@ -832,32 +905,60 @@ const getPhoneChargingAvailability = async (req, res) => {
 
     const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
 
+    const now = new Date();
+
+    // Fetch confirmed sessions that overlap the selected date.
     const bookings = await Booking.find({
       storeId: store._id,
       service: "Phone Charging",
       status: "confirmed",
-      startAt: {
-        $gte: startOfDay,
-        $lt: endOfDay,
-      },
+      slotNumber: { $gte: 1, $lte: capacity },
+      startAt: { $lt: endOfDay },
+      serviceEndAt: { $gt: startOfDay },
     })
-      .select("startAt -_id")
+      .select("slotNumber startAt serviceEndAt -_id")
       .sort({ startAt: 1 })
       .lean();
+
+    // Return every physical slot with its booking intervals.
+    const slots = Array.from({ length: capacity }, (_, index) => {
+      const slotNumber = index + 1;
+
+      const slotBookings = bookings
+        .filter((booking) => booking.slotNumber === slotNumber)
+        .map((booking) => ({
+          startAt: booking.startAt,
+          serviceEndAt: booking.serviceEndAt,
+        }));
+
+      const isOccupied = slotBookings.some(
+        (booking) =>
+          new Date(booking.startAt) <= now &&
+          new Date(booking.serviceEndAt) > now,
+      );
+
+      return {
+        slotNumber,
+        isOccupied,
+        isAvailable: !isOccupied,
+        bookedRanges: slotBookings,
+      };
+    });
 
     return res.status(200).json({
       success: true,
       message: "Phone Charging availability fetched successfully.",
       data: {
         date,
-        bookedRanges: bookings.map((booking) => ({
-          startAt: booking.startAt,
-          endAt: booking.endAt,
-        })),
+        capacity,
+        slots,
       },
     });
   } catch (error) {
-    console.error("[Booking] Failed to fetch availability:", error.message);
+    console.error(
+      "[Booking] Failed to fetch Phone Charging availability:",
+      error.message,
+    );
 
     return res.status(500).json({
       success: false,
