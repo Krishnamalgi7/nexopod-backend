@@ -283,11 +283,11 @@ const getStoreProfileRequestById = async (req, res) => {
     }
 
     const request = await StoreProfileChangeRequest.findById(requestId)
-      .populate(
-        "storeId",
-        "name contactNumber addressLink timings services weeklyTimings image images isActive",
-      )
-      .lean();
+  .populate(
+    "storeId",
+    "name address contactNumber addressLink timings services weeklyTimings image images isActive",
+  )
+  .lean();
 
     if (!request) {
       return res.status(404).json({
@@ -447,6 +447,7 @@ const approveStoreProfileRequest = async (req, res) => {
     // Keep the currently approved profile so it can be restored on failure.
     const previousProfile = {
       name: store.name,
+      address: store.address,
       addressLink: store.addressLink,
       contactNumber: store.contactNumber,
       timings: store.timings,

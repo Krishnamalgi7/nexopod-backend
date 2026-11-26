@@ -171,10 +171,15 @@ const submitStoreProfileChange = async (req, res) => {
 
     const name = typeof body.name === "string" ? body.name.trim() : store.name;
 
-    const addressLink =
-      typeof body.addressLink === "string"
-        ? body.addressLink.trim()
-        : store.addressLink;
+const address =
+  typeof body.address === "string"
+    ? body.address.trim()
+    : store.address;
+
+const addressLink =
+  typeof body.addressLink === "string"
+    ? body.addressLink.trim()
+    : store.addressLink;
 
     const contactNumber =
       typeof body.contactNumber === "string"
@@ -198,6 +203,13 @@ const submitStoreProfileChange = async (req, res) => {
         message: "Please provide a valid Google Maps link.",
       });
     }
+
+    if (typeof address !== "string" || address.length < 5 || address.length > 300) {
+  return res.status(400).json({
+    success: false,
+    message: "Store address must contain between 5 and 300 characters.",
+  });
+}
 
     if (!/^[0-9]{10}$/.test(contactNumber)) {
       return res.status(400).json({
@@ -368,6 +380,7 @@ const submitStoreProfileChange = async (req, res) => {
     // Complete proposed profile snapshot.
     const proposedProfile = {
       name,
+      address,
       addressLink,
       contactNumber,
       timings,
