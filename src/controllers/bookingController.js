@@ -1,3 +1,4 @@
+const bcrypt = require("bcrypt");
 const mongoose = require("mongoose");
 const Booking = require("../models/Booking");
 const Store = require("../models/Store");
@@ -5,6 +6,14 @@ const { getIO } = require("../config/socket");
 const Customer = require("../models/Customer");
 const Notification = require("../models/Notification");
 const CustomerNotification = require("../models/CustomerNotification");
+const {
+  generatePickupPin,
+  hashPickupPin,
+  encryptPickupPin,
+  decryptPickupPin,
+} = require("../utils/pickMeLaterPinUtils");
+const { verifyOtpLimiter } = require("../middleware/otpRateLimit");
+const { randomInt } = require("crypto");
 
 const notifyStoreBooking = (event, booking, customerName) => {
   try {
@@ -64,6 +73,20 @@ const createStoreNotification = async (event, booking, customerName) => {
 
 const TIME_ZONE = "Asia/Kolkata";
 
+// Generate a unique, customer-friendly booking reference.
+const generateBookingReference = async () => {
+  let bookingReference;
+
+  do {
+    bookingReference = `NXP-${String(randomInt(0, 100_000_000)).padStart(
+      8,
+      "0",
+    )}`;
+  } while (await Booking.exists({ bookingReference }));
+
+  return bookingReference;
+};
+
 // Convert a date into the store's local day and time.
 const getLocalDateTime = (date) => {
   const parts = new Intl.DateTimeFormat("en-IN", {
@@ -117,7 +140,6 @@ const isValidCalendarDate = (dateString) => {
 };
 
 // Create a Phone Charging booking.
-
 const createPhoneChargingBooking = async (req, res) => {
   const session = await mongoose.startSession();
 
@@ -284,6 +306,7 @@ const createPhoneChargingBooking = async (req, res) => {
         [
           {
             storeId: store._id,
+            bookingReference: await generateBookingReference(),
             customerId: null,
             customerName: customerName.trim(),
             customerPhone,
@@ -343,7 +366,18 @@ const createPhoneChargingBooking = async (req, res) => {
 // Create a Pick Me Later storage booking.
 const createPickMeLaterBooking = async (req, res) => {
   try {
-    const { storeId, startAt } = req.body;
+    const {
+      storeId,
+      startAt,
+      endAt,
+      customerName,
+      customerPhone,
+      itemName,
+      itemQuantity,
+      assignPicker,
+      pickerName,
+      pickerPhone,
+    } = req.body;
 
     if (
       typeof storeId !== "string" ||
@@ -352,6 +386,62 @@ const createPickMeLaterBooking = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Invalid store ID.",
+      });
+    }
+
+    const trimmedCustomerName =
+      typeof customerName === "string" ? customerName.trim() : "";
+
+    const trimmedItemName = typeof itemName === "string" ? itemName.trim() : "";
+
+    if (
+      trimmedCustomerName.length < 2 ||
+      trimmedCustomerName.length > 100 ||
+      typeof customerPhone !== "string" ||
+      !/^[0-9]{10}$/.test(customerPhone.trim())
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a valid customer name and 10-digit phone number.",
+      });
+    }
+
+    if (trimmedItemName.length < 2 || trimmedItemName.length > 100) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a valid item name.",
+      });
+    }
+
+    if (!Number.isInteger(Number(itemQuantity)) || Number(itemQuantity) < 1) {
+      return res.status(400).json({
+        success: false,
+        message: "Item quantity must be at least 1.",
+      });
+    }
+
+    if (typeof assignPicker !== "boolean") {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid picker assignment selection.",
+      });
+    }
+
+    const trimmedPickerName =
+      typeof pickerName === "string" ? pickerName.trim() : "";
+
+    const normalizedPickerPhone =
+      typeof pickerPhone === "string" ? pickerPhone.trim() : "";
+
+    if (
+      assignPicker &&
+      (trimmedPickerName.length < 2 ||
+        trimmedPickerName.length > 100 ||
+        !/^[0-9]{10}$/.test(normalizedPickerPhone))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a valid picker name and 10-digit phone number.",
       });
     }
 
@@ -429,23 +519,6 @@ const createPickMeLaterBooking = async (req, res) => {
       });
     }
 
-    // Keep the storage period within the same local calendar day.
-    if (
-      getLocalDateTime(selectedStartAt).day !==
-        getLocalDateTime(selectedEndAt).day ||
-      selectedStartAt.toLocaleDateString("en-CA", {
-        timeZone: TIME_ZONE,
-      }) !==
-        selectedEndAt.toLocaleDateString("en-CA", {
-          timeZone: TIME_ZONE,
-        })
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Storage and collection must be on the same day.",
-      });
-    }
-
     // Find an active store that offers Pick Me Later.
     const store = await Store.findOne({
       _id: storeId,
@@ -460,37 +533,64 @@ const createPickMeLaterBooking = async (req, res) => {
       });
     }
 
-    // Check the selected time against the store's weekly schedule.
-    const localDateTime = getLocalDateTime(selectedStartAt);
-    const dayTiming = store.weeklyTimings?.[localDateTime.day];
+    // Validate a selected date-time against the store's weekly schedule.
+    const validateStoreOperatingTime = (date) => {
+      const localDateTime = getLocalDateTime(date);
+      const dayTiming = store.weeklyTimings?.[localDateTime.day];
 
-    if (!dayTiming || dayTiming.isClosed) {
+      if (!dayTiming || dayTiming.isClosed) {
+        return {
+          valid: false,
+          message: "The store is closed on the selected day.",
+        };
+      }
+
+      const openingMinutes = getMinutes(dayTiming.openTime);
+      const closingMinutes = getMinutes(dayTiming.closeTime);
+      const selectedMinutes = getMinutes(localDateTime.time);
+
+      if (
+        openingMinutes === null ||
+        closingMinutes === null ||
+        selectedMinutes === null ||
+        closingMinutes <= openingMinutes
+      ) {
+        return {
+          valid: false,
+          message: "The store's operating hours are invalid.",
+        };
+      }
+
+      if (
+        selectedMinutes < openingMinutes ||
+        selectedMinutes >= closingMinutes
+      ) {
+        return {
+          valid: false,
+          message: "Selected time is outside store operating hours.",
+        };
+      }
+
+      return { valid: true };
+    };
+
+    // Validate storage time.
+    const storageTimeValidation = validateStoreOperatingTime(selectedStartAt);
+
+    if (!storageTimeValidation.valid) {
       return res.status(400).json({
         success: false,
-        message: "The store is closed on the selected day.",
+        message: `Storage time: ${storageTimeValidation.message}`,
       });
     }
 
-    const openingMinutes = getMinutes(dayTiming.openTime);
-    const closingMinutes = getMinutes(dayTiming.closeTime);
-    const selectedMinutes = getMinutes(localDateTime.time);
+    // Validate collection time using the collection date's weekday.
+    const collectionTimeValidation = validateStoreOperatingTime(selectedEndAt);
 
-    if (
-      openingMinutes === null ||
-      closingMinutes === null ||
-      selectedMinutes === null ||
-      closingMinutes <= openingMinutes
-    ) {
+    if (!collectionTimeValidation.valid) {
       return res.status(400).json({
         success: false,
-        message: "The store's operating hours are invalid.",
-      });
-    }
-
-    if (selectedMinutes < openingMinutes || selectedMinutes >= closingMinutes) {
-      return res.status(400).json({
-        success: false,
-        message: "Selected time is outside store operating hours.",
+        message: `Collection time: ${collectionTimeValidation.message}`,
       });
     }
 
@@ -512,20 +612,58 @@ const createPickMeLaterBooking = async (req, res) => {
     }
 
     // Save the storage booking.
+    // Generate a secure pickup PIN for this booking.
+    const pickupPin = assignPicker ? generatePickupPin() : null;
+
+    const pinHash = pickupPin ? await hashPickupPin(pickupPin) : null;
+
+    const pinEncrypted = pickupPin ? encryptPickupPin(pickupPin) : null;
+
+    // Generate a secure pickup link token for an assigned picker.
+    const pickerToken = assignPicker ? generatePickerToken() : null;
+
+    const pickerTokenHash = pickerToken ? hashPickerToken(pickerToken) : null;
+
+    const pickerTokenEncrypted = pickerToken
+      ? encryptPickerToken(pickerToken)
+      : null;
+
     const booking = await Booking.create({
       storeId: store._id,
-      customerId: req.customer._id,
+      bookingReference: await generateBookingReference(),
+      customerId: null,
+      customerName: trimmedCustomerName,
+      customerPhone: customerPhone.trim(),
       service: "Pick Me Later",
       startAt: selectedStartAt,
       endAt: selectedEndAt,
+      itemName: trimmedItemName,
+      itemQuantity: Number(itemQuantity),
+      assignPicker,
+      pickerName: assignPicker ? trimmedPickerName : null,
+      pickerPhone: assignPicker ? normalizedPickerPhone : null,
+      pinHash,
+      pinEncrypted,
+      pinExpiresAt: assignPicker ? selectedEndAt : null,
+      pickerTokenHash,
+      pickerTokenEncrypted,
+      pickerTokenExpiresAt: assignPicker ? selectedEndAt : null,
+      pinAttempts: 0,
     });
 
-    await createStoreNotification("new_booking", booking, req.customer.name);
+    await createStoreNotification("new_booking", booking, trimmedCustomerName);
+
+    const bookingResponse = booking.toObject();
+
+    delete bookingResponse.pinHash;
+    delete bookingResponse.pinEncrypted;
+    delete bookingResponse.pickerTokenHash;
+    delete bookingResponse.pickerTokenEncrypted;
 
     return res.status(201).json({
       success: true,
       message: "Pick Me Later storage booking created successfully.",
-      data: booking,
+      data: bookingResponse,
     });
   } catch (error) {
     // Handle simultaneous booking attempts for the same Store and time.
@@ -551,7 +689,7 @@ const getShopOwnerBookings = async (req, res) => {
     const limit = Number(req.query.limit || 20);
     const service = req.query.service || "all";
     const cursor = req.query.cursor;
-    const bookingId = req.query.bookingId;
+    const search = req.query.search?.trim();
 
     // Validate pagination parameters.
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
@@ -577,23 +715,27 @@ const getShopOwnerBookings = async (req, res) => {
       query.service = service;
     }
 
-    // Filter by an exact Booking ID when provided.
-    if (bookingId !== undefined) {
-      if (
-        typeof bookingId !== "string" ||
-        !mongoose.Types.ObjectId.isValid(bookingId)
-      ) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid booking ID.",
-        });
-      }
+    // Search by booking reference, customer name, phone number, or service.
+    if (search) {
+      const searchRegex = new RegExp(
+        search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        "i",
+      );
 
-      query._id = new mongoose.Types.ObjectId(bookingId);
+      query.$and = [
+        {
+          $or: [
+            { bookingReference: searchRegex },
+            { customerName: searchRegex },
+            { customerPhone: searchRegex },
+            { service: searchRegex },
+          ],
+        },
+      ];
     }
 
     // Validate and apply the pagination cursor.
-    if (cursor !== undefined && bookingId === undefined) {
+    if (cursor !== undefined) {
       if (typeof cursor !== "string") {
         return res.status(400).json({
           success: false,
@@ -629,6 +771,7 @@ const getShopOwnerBookings = async (req, res) => {
     // Fetch one extra booking to determine whether another page exists.
     const [fetchedBookings, serviceCounts] = await Promise.all([
       Booking.find(query)
+        .select("+pinEncrypted")
         .populate("customerId", "name")
         .sort({ createdAt: -1, _id: -1 })
         .limit(limit + 1)
@@ -671,6 +814,13 @@ const getShopOwnerBookings = async (req, res) => {
         ...booking,
         customerName:
           booking.customerName || booking.customerId?.name || "Customer",
+        pickupPin:
+          booking.service === "Pick Me Later" &&
+          booking.assignPicker &&
+          booking.pinEncrypted
+            ? decryptPickupPin(booking.pinEncrypted)
+            : null,
+        pinEncrypted: undefined,
         nextAction,
       };
     });
@@ -1212,6 +1362,118 @@ const getPickMeLaterAvailability = async (req, res) => {
   }
 };
 
+// Verify the nominated picker using their secure link token and six-digit PIN.
+const verifyPickMeLaterPicker = async (req, res) => {
+  try {
+    const { token } = req.params;
+    const { pin } = req.body;
+
+    if (
+      typeof token !== "string" ||
+      !/^[a-fA-F0-9]{64}$/.test(token) ||
+      typeof pin !== "string" ||
+      !/^[0-9]{6}$/.test(pin)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pickup link or PIN.",
+      });
+    }
+
+    const now = new Date();
+    const tokenHash = hashPickerToken(token);
+
+    const booking = await Booking.findOne({
+      pickerTokenHash: tokenHash,
+      service: "Pick Me Later",
+      status: "confirmed",
+      assignPicker: true,
+      pickerTokenExpiresAt: { $gt: now },
+      pinExpiresAt: { $gt: now },
+      pickerTokenUsedAt: null,
+      pinUsedAt: null,
+      pickerVerifiedAt: null,
+      pinAttempts: { $lt: 5 },
+    }).select("+pickerTokenHash +pinHash");
+
+    if (!booking) {
+      return res.status(400).json({
+        success: false,
+        message: "Pickup link is invalid, expired, or already used.",
+      });
+    }
+
+    const isPinValid = await bcrypt.compare(pin, booking.pinHash);
+
+    if (!isPinValid) {
+      await Booking.updateOne(
+        {
+          _id: booking._id,
+          status: "confirmed",
+          pinAttempts: { $lt: 5 },
+          pinUsedAt: null,
+          pickerVerifiedAt: null,
+        },
+        {
+          $inc: { pinAttempts: 1 },
+        },
+      );
+
+      return res.status(400).json({
+        success: false,
+        message: "Incorrect PIN. Please try again.",
+      });
+    }
+
+    // Atomically consume the token and PIN to prevent reuse.
+    const verifiedBooking = await Booking.findOneAndUpdate(
+      {
+        _id: booking._id,
+        pickerTokenHash: tokenHash,
+        pickerTokenExpiresAt: { $gt: now },
+        pinExpiresAt: { $gt: now },
+        pickerTokenUsedAt: null,
+        pinUsedAt: null,
+        pickerVerifiedAt: null,
+        pinAttempts: { $lt: 5 },
+      },
+      {
+        $set: {
+          pickerVerifiedAt: now,
+          pinUsedAt: now,
+          pickerTokenUsedAt: now,
+        },
+      },
+      { new: true },
+    ).select("_id pickerName pickerVerifiedAt");
+
+    if (!verifiedBooking) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "Pickup verification could not be completed. Please try again.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Picker verified successfully.",
+      data: {
+        bookingId: verifiedBooking._id,
+        pickerName: verifiedBooking.pickerName,
+        verifiedAt: verifiedBooking.pickerVerifiedAt,
+      },
+    });
+  } catch (error) {
+    console.error("[Pick Me Later] Picker verification failed:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to verify picker.",
+    });
+  }
+};
+
 module.exports = {
   createPhoneChargingBooking,
   getShopOwnerBookings,
@@ -1221,4 +1483,5 @@ module.exports = {
   createPickMeLaterBooking,
   getPickMeLaterAvailability,
   cancelCustomerBooking,
+  verifyPickMeLaterPicker,
 };

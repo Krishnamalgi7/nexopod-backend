@@ -9,6 +9,12 @@ const bookingSchema = new mongoose.Schema(
       required: true,
     },
 
+    bookingReference: {
+  type: String,
+  trim: true,
+  uppercase: true,
+},
+
     // Link the booking to the Customer.
     customerId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -33,6 +39,12 @@ const bookingSchema = new mongoose.Schema(
 
     // Store only the hashed booking PIN, never the plain PIN.
     pinHash: {
+      type: String,
+      default: null,
+      select: false,
+    },
+
+    pinEncrypted: {
       type: String,
       default: null,
       select: false,
@@ -97,6 +109,76 @@ const bookingSchema = new mongoose.Schema(
       default: null,
     },
 
+    // Pick Me Later item details.
+    itemName: {
+      type: String,
+      trim: true,
+      minlength: 2,
+      maxlength: 100,
+      default: null,
+    },
+
+    itemQuantity: {
+      type: Number,
+      min: 1,
+      default: null,
+    },
+
+    // Whether another person is assigned to collect the item.
+    assignPicker: {
+      type: Boolean,
+      default: false,
+    },
+
+    pickerName: {
+      type: String,
+      trim: true,
+      minlength: 2,
+      maxlength: 100,
+      default: null,
+    },
+
+    pickerPhone: {
+      type: String,
+      trim: true,
+      match: /^[0-9]{10}$/,
+      default: null,
+    },
+
+    pickerVerifiedAt: {
+      type: Date,
+      default: null,
+    },
+
+    // Secure token used to identify the booking from the pickup link.
+    pickerTokenHash: {
+      type: String,
+      default: null,
+      select: false,
+    },
+
+    pickerTokenEncrypted: {
+      type: String,
+      default: null,
+      select: false,
+    },
+
+    pickerTokenEncrypted: {
+      type: String,
+      default: null,
+      select: false,
+    },
+
+    pickerTokenExpiresAt: {
+      type: Date,
+      default: null,
+    },
+
+    pickerTokenUsedAt: {
+      type: Date,
+      default: null,
+    },
+
     // Track the booking and charging session status.
     status: {
       type: String,
@@ -119,6 +201,12 @@ bookingSchema.index({
   startAt: 1,
   serviceEndAt: 1,
 });
+
+// Ensure every generated Booking Reference is unique.
+bookingSchema.index(
+  { bookingReference: 1 },
+  { unique: true, sparse: true },
+);
 
 // Index Customer booking history.
 bookingSchema.index({

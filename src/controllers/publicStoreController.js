@@ -146,8 +146,8 @@ const getPublicStoreById = async (req, res) => {
             ],
         })
             .select(
-                "name address addressLink timings services weeklyTimings image images createdAt"
-            )
+  "name address addressLink contactNumber timings services weeklyTimings image images createdAt"
+)
             .lean();
 
         // 11. Return an error if the Store is unavailable.
