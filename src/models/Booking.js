@@ -10,10 +10,10 @@ const bookingSchema = new mongoose.Schema(
     },
 
     bookingReference: {
-  type: String,
-  trim: true,
-  uppercase: true,
-},
+      type: String,
+      trim: true,
+      uppercase: true,
+    },
 
     // Link the booking to the Customer.
     customerId: {
@@ -124,6 +124,39 @@ const bookingSchema = new mongoose.Schema(
       default: null,
     },
 
+    // Multiple items stored under one Pick Me Later booking.
+    items: [
+      {
+        name: {
+          type: String,
+          required: true,
+          trim: true,
+          minlength: 2,
+          maxlength: 100,
+        },
+        quantity: {
+          type: Number,
+          required: true,
+          min: 1,
+          max: 100,
+        },
+      },
+    ],
+
+    // Common photos uploaded for the entire Pick Me Later booking.
+    itemPhotos: [
+      {
+        path: {
+          type: String,
+          required: true,
+        },
+        filename: {
+          type: String,
+          required: true,
+        },
+      },
+    ],
+
     // Whether another person is assigned to collect the item.
     assignPicker: {
       type: Boolean,
@@ -203,10 +236,7 @@ bookingSchema.index({
 });
 
 // Ensure every generated Booking Reference is unique.
-bookingSchema.index(
-  { bookingReference: 1 },
-  { unique: true, sparse: true },
-);
+bookingSchema.index({ bookingReference: 1 }, { unique: true, sparse: true });
 
 // Index Customer booking history.
 bookingSchema.index({

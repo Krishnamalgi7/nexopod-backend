@@ -1,5 +1,9 @@
 const bcrypt = require("bcrypt");
 const mongoose = require("mongoose");
+const fs = require("fs/promises");
+const path = require("path");
+const { randomUUID } = require("crypto");
+const { compressAndSaveImage } = require("../utils/imageUtils");
 const Booking = require("../models/Booking");
 const Store = require("../models/Store");
 const { getIO } = require("../config/socket");
@@ -11,9 +15,13 @@ const {
   hashPickupPin,
   encryptPickupPin,
   decryptPickupPin,
+  generatePickerToken,
+  hashPickerToken,
+  encryptPickerToken,
 } = require("../utils/pickMeLaterPinUtils");
 const { verifyOtpLimiter } = require("../middleware/otpRateLimit");
 const { randomInt } = require("crypto");
+const pickMeLaterUploadRoot = path.resolve("uploads/pickme");
 
 const notifyStoreBooking = (event, booking, customerName) => {
   try {
@@ -365,6 +373,9 @@ const createPhoneChargingBooking = async (req, res) => {
 
 // Create a Pick Me Later storage booking.
 const createPickMeLaterBooking = async (req, res) => {
+  let photoFolderPath = null;
+  let bookingCreated = false;
+
   try {
     const {
       storeId,
@@ -374,10 +385,14 @@ const createPickMeLaterBooking = async (req, res) => {
       customerPhone,
       itemName,
       itemQuantity,
-      assignPicker,
+      items,
+      assignPicker: assignPickerValue,
       pickerName,
       pickerPhone,
     } = req.body;
+
+    const assignPicker =
+      assignPickerValue === true || assignPickerValue === "true";
 
     if (
       typeof storeId !== "string" ||
@@ -392,8 +407,6 @@ const createPickMeLaterBooking = async (req, res) => {
     const trimmedCustomerName =
       typeof customerName === "string" ? customerName.trim() : "";
 
-    const trimmedItemName = typeof itemName === "string" ? itemName.trim() : "";
-
     if (
       trimmedCustomerName.length < 2 ||
       trimmedCustomerName.length > 100 ||
@@ -406,26 +419,67 @@ const createPickMeLaterBooking = async (req, res) => {
       });
     }
 
-    if (trimmedItemName.length < 2 || trimmedItemName.length > 100) {
+    let parsedItems = items;
+
+    if (typeof parsedItems === "string") {
+      try {
+        parsedItems = JSON.parse(parsedItems);
+      } catch {
+        parsedItems = null;
+      }
+    }
+
+    const submittedItems = Array.isArray(parsedItems)
+      ? parsedItems
+      : [{ name: itemName, quantity: itemQuantity }];
+
+    const normalizedItems = submittedItems.map((item) => ({
+      name: typeof item.name === "string" ? item.name.trim() : "",
+      quantity: Number(item.quantity),
+    }));
+
+    if (
+      normalizedItems.length < 1 ||
+      normalizedItems.length > 20 ||
+      normalizedItems.some(
+        (item) =>
+          item.name.length < 2 ||
+          item.name.length > 100 ||
+          !Number.isInteger(item.quantity) ||
+          item.quantity < 1 ||
+          item.quantity > 100,
+      )
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Enter a valid item name.",
+        message: "Enter 1 to 20 valid items with quantities between 1 and 100.",
       });
     }
 
-    if (!Number.isInteger(Number(itemQuantity)) || Number(itemQuantity) < 1) {
+    // Require 1 to 3 photos for every Pick Me Later booking.
+    if (
+      !Array.isArray(req.files) ||
+      req.files.length < 1 ||
+      req.files.length > 3
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Item quantity must be at least 1.",
+        message: "Please upload at least 1 and at most 3 item photos.",
       });
     }
 
-    if (typeof assignPicker !== "boolean") {
+    if (
+      assignPicker !== "true" &&
+      assignPicker !== "false" &&
+      typeof assignPicker !== "boolean"
+    ) {
       return res.status(400).json({
         success: false,
         message: "Invalid picker assignment selection.",
       });
     }
+
+    const shouldAssignPicker = assignPicker === true || assignPicker === "true";
 
     const trimmedPickerName =
       typeof pickerName === "string" ? pickerName.trim() : "";
@@ -434,7 +488,7 @@ const createPickMeLaterBooking = async (req, res) => {
       typeof pickerPhone === "string" ? pickerPhone.trim() : "";
 
     if (
-      assignPicker &&
+      shouldAssignPicker &&
       (trimmedPickerName.length < 2 ||
         trimmedPickerName.length > 100 ||
         !/^[0-9]{10}$/.test(normalizedPickerPhone))
@@ -484,8 +538,10 @@ const createPickMeLaterBooking = async (req, res) => {
       });
     }
 
-    // Reject storage times that have already passed.
-    if (selectedStartAt <= new Date()) {
+    // Reject storage times before the current minute.
+    const currentMinute = Math.floor(Date.now() / 60000) * 60000;
+
+    if (selectedStartAt.getTime() < currentMinute) {
       return res.status(400).json({
         success: false,
         message: "Please select a future storage time.",
@@ -594,39 +650,42 @@ const createPickMeLaterBooking = async (req, res) => {
       });
     }
 
-    // Check whether another confirmed booking overlaps this storage period.
-    const overlappingBooking = await Booking.findOne({
-      storeId: store._id,
-      service: "Pick Me Later",
-      status: "confirmed",
-      startAt: { $lt: selectedEndAt },
-      endAt: { $gt: selectedStartAt },
-    }).select("_id");
-
-    if (overlappingBooking) {
-      return res.status(409).json({
-        success: false,
-        message:
-          "This storage period is already booked. Please choose another time.",
-      });
-    }
-
     // Save the storage booking.
     // Generate a secure pickup PIN for this booking.
-    const pickupPin = assignPicker ? generatePickupPin() : null;
+    const pickupPin = shouldAssignPicker ? generatePickupPin() : null;
 
     const pinHash = pickupPin ? await hashPickupPin(pickupPin) : null;
 
     const pinEncrypted = pickupPin ? encryptPickupPin(pickupPin) : null;
 
     // Generate a secure pickup link token for an assigned picker.
-    const pickerToken = assignPicker ? generatePickerToken() : null;
+    const pickerToken = shouldAssignPicker ? generatePickerToken() : null;
 
     const pickerTokenHash = pickerToken ? hashPickerToken(pickerToken) : null;
 
     const pickerTokenEncrypted = pickerToken
       ? encryptPickerToken(pickerToken)
       : null;
+
+    // Save compressed item photos in a dedicated booking folder.
+    const photoFolderName = randomUUID();
+    photoFolderPath = path.join(pickMeLaterUploadRoot, photoFolderName);
+
+    await fs.mkdir(photoFolderPath, { recursive: true });
+
+    const itemPhotos = [];
+
+    for (const file of req.files) {
+      const filename = `${randomUUID()}.webp`;
+      const destination = path.join(photoFolderPath, filename);
+
+      await compressAndSaveImage(file, destination);
+
+      itemPhotos.push({
+        path: `/uploads/pickme/${photoFolderName}/${filename}`,
+        filename,
+      });
+    }
 
     const booking = await Booking.create({
       storeId: store._id,
@@ -637,19 +696,27 @@ const createPickMeLaterBooking = async (req, res) => {
       service: "Pick Me Later",
       startAt: selectedStartAt,
       endAt: selectedEndAt,
-      itemName: trimmedItemName,
-      itemQuantity: Number(itemQuantity),
-      assignPicker,
-      pickerName: assignPicker ? trimmedPickerName : null,
-      pickerPhone: assignPicker ? normalizedPickerPhone : null,
+      // Keep legacy fields for backward compatibility.
+      itemName: normalizedItems[0].name,
+      itemQuantity: normalizedItems[0].quantity,
+
+      // Store all submitted items and common booking photos.
+      items: normalizedItems,
+      itemPhotos,
+
+      assignPicker: shouldAssignPicker,
+      pickerName: shouldAssignPicker ? trimmedPickerName : null,
+      pickerPhone: shouldAssignPicker ? normalizedPickerPhone : null,
       pinHash,
       pinEncrypted,
-      pinExpiresAt: assignPicker ? selectedEndAt : null,
+      pinExpiresAt: shouldAssignPicker ? selectedEndAt : null,
       pickerTokenHash,
       pickerTokenEncrypted,
-      pickerTokenExpiresAt: assignPicker ? selectedEndAt : null,
+      pickerTokenExpiresAt: shouldAssignPicker ? selectedEndAt : null,
       pinAttempts: 0,
     });
+
+    bookingCreated = true;
 
     await createStoreNotification("new_booking", booking, trimmedCustomerName);
 
@@ -666,6 +733,21 @@ const createPickMeLaterBooking = async (req, res) => {
       data: bookingResponse,
     });
   } catch (error) {
+    // Remove uploaded photos if the booking was not created.
+    if (photoFolderPath && !bookingCreated) {
+      await fs
+        .rm(photoFolderPath, {
+          recursive: true,
+          force: true,
+        })
+        .catch((cleanupError) => {
+          console.error(
+            "[Booking] Failed to clean up item photos:",
+            cleanupError.message,
+          );
+        });
+    }
+
     // Handle simultaneous booking attempts for the same Store and time.
     if (error.code === 11000) {
       return res.status(409).json({
@@ -956,6 +1038,61 @@ const updatePhoneChargingBookingStatus = async (req, res) => {
         message:
           "Booking status has already changed. Please refresh and try again.",
       });
+    }
+
+    // Delete Pick Me Later photos after successful collection.
+    if (
+      booking.service === "Pick Me Later" &&
+      Array.isArray(booking.itemPhotos) &&
+      booking.itemPhotos.length > 0
+    ) {
+      const photoFolderNames = new Set();
+
+      for (const photo of booking.itemPhotos) {
+        const match =
+          typeof photo.path === "string"
+            ? photo.path.match(/^\/uploads\/pickme\/([^/]+)\//)
+            : null;
+
+        if (match) {
+          photoFolderNames.add(match[1]);
+        }
+      }
+
+      let photosRemoved = true;
+
+      for (const folderName of photoFolderNames) {
+        const folderPath = path.resolve(pickMeLaterUploadRoot, folderName);
+
+        if (!folderPath.startsWith(`${pickMeLaterUploadRoot}${path.sep}`)) {
+          photosRemoved = false;
+          continue;
+        }
+
+        try {
+          await fs.rm(folderPath, {
+            recursive: true,
+            force: true,
+          });
+        } catch (cleanupError) {
+          photosRemoved = false;
+          console.error(
+            "[Booking] Failed to delete collected item photos:",
+            cleanupError.message,
+          );
+        }
+      }
+
+      // Keep the booking and item details, but clear photo references
+      // only when the photo folders have been removed successfully.
+      if (photosRemoved) {
+        await Booking.updateOne(
+          { _id: booking._id },
+          { $set: { itemPhotos: [] } },
+        );
+
+        updatedBooking.itemPhotos = [];
+      }
     }
 
     if (status === "completed") {
