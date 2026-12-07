@@ -5,6 +5,7 @@ const {
   getShopOwnerDetails,
   getShopOwnerDashboard,
   sendShopOwnerOtp,
+  getShopOwnerOtpStatus,
 } = require("../controllers/shopOwnerController");
 
 const {
@@ -39,6 +40,8 @@ const uploadStoreImages = require("../middleware/uploadStoreImages");
 const router = express.Router();
 
 router.post("/send-otp", sendOtpLimiter, sendShopOwnerOtp);
+
+router.post("/otp-status", getShopOwnerOtpStatus);
 
 router.post("/login", verifyOtpLimiter, loginShopOwner);
 

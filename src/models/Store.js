@@ -68,6 +68,24 @@ const storeSchema = new mongoose.Schema(
       match: /^[0-9]{10}$/,
     },
 
+        contactNumber: {
+      type: String,
+      required: true,
+      match: /^[0-9]{10}$/,
+    },
+
+    // Shop Owner OTP information.
+    otp: {
+      type: String,
+      default: null,
+      select: false,
+    },
+
+    expiresAt: {
+      type: Date,
+      default: null,
+    },
+
     // Permanent public identifier used in the Store QR code.
     storeCode: {
       type: String,
@@ -112,10 +130,10 @@ const storeSchema = new mongoose.Schema(
     },
 
     // Internal version field used to serialize simultaneous bookings.
-phoneChargingBookingVersion: {
-  type: Number,
-  default: 0,
-},
+    phoneChargingBookingVersion: {
+      type: Number,
+      default: 0,
+    },
 
     weeklyTimings: {
       monday: {

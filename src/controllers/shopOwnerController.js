@@ -1,14 +1,14 @@
 const jwt = require("jsonwebtoken");
-
+const bcrypt = require("bcrypt");
 const Store = require("../models/Store");
 const Booking = require("../models/Booking");
 
 // Store temporary development OTP sessions.
-const shopOwnerOtps = new Map();
 const OTP_VALIDITY_MS = 2 * 60 * 1000;
 const Notification = require("../models/Notification");
 
-// Generate a development OTP for an authorized Shop Owner.
+
+// Generate and store a development OTP for an authorized Shop Owner.
 const sendShopOwnerOtp = async (req, res) => {
   try {
     const { phone } = req.body;
@@ -20,7 +20,6 @@ const sendShopOwnerOtp = async (req, res) => {
       });
     }
 
-    // 3. Allow fixed OTP requests only in development.
     if (process.env.NODE_ENV !== "development") {
       return res.status(503).json({
         success: false,
@@ -28,10 +27,10 @@ const sendShopOwnerOtp = async (req, res) => {
       });
     }
 
-    // 4. Confirm the number belongs to an active store.
+    // Find the store authorized by the Super Admin.
     const store = await Store.findOne({
       contactNumber: phone.trim(),
-    }).select("_id isActive");
+    });
 
     if (!store) {
       return res.status(403).json({
@@ -40,7 +39,7 @@ const sendShopOwnerOtp = async (req, res) => {
       });
     }
 
-    // 5. Create a fresh OTP session with a two-minute expiry.
+    // Generate the configured development OTP.
     const developmentOtp = process.env.SHOP_OWNER_DEV_OTP || "1234";
 
     if (!/^[0-9]{4}$/.test(developmentOtp)) {
@@ -50,13 +49,13 @@ const sendShopOwnerOtp = async (req, res) => {
       });
     }
 
-    shopOwnerOtps.set(phone.trim(), {
-      otp: developmentOtp,
-      expiresAt: Date.now() + OTP_VALIDITY_MS,
-      attempts: 0,
-    });
+    // Hash OTP and save it in the existing Store document.
+    store.otp = await bcrypt.hash(developmentOtp, 12);
+    store.expiresAt = new Date(Date.now() + OTP_VALIDITY_MS);
 
-    console.log("[ShopOwner] Development OTP session created.");
+    await store.save();
+
+    console.log("[ShopOwner] OTP stored successfully.");
 
     return res.status(200).json({
       success: true,
@@ -75,7 +74,82 @@ const sendShopOwnerOtp = async (req, res) => {
   }
 };
 
-// Verify the OTP and authenticate the Shop Owner.
+// Check whether an existing Shop Owner OTP is still valid.
+const getShopOwnerOtpStatus = async (req, res) => {
+  try {
+    const { phone } = req.body;
+
+    if (typeof phone !== "string" || !/^[0-9]{10}$/.test(phone.trim())) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a valid 10-digit phone number.",
+      });
+    }
+
+    if (process.env.NODE_ENV !== "development") {
+      return res.status(503).json({
+        success: false,
+        message: "Development OTP status is not available.",
+      });
+    }
+
+    const store = await Store.findOne({
+      contactNumber: phone.trim(),
+    }).select("+otp +expiresAt");
+
+    if (!store) {
+      return res.status(403).json({
+        success: false,
+        message: "This phone number is not authorized for a store.",
+      });
+    }
+
+    // No OTP is currently stored.
+    if (!store.otp || !store.expiresAt) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          otpActive: false,
+          expiresIn: 0,
+        },
+      });
+    }
+
+    const remainingMs = store.expiresAt.getTime() - Date.now();
+
+    // Clear expired OTP information.
+    if (remainingMs <= 0) {
+      store.otp = null;
+      store.expiresAt = null;
+      await store.save();
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          otpActive: false,
+          expiresIn: 0,
+        },
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        otpActive: true,
+        expiresIn: Math.ceil(remainingMs / 1000),
+      },
+    });
+  } catch (error) {
+    console.error("[ShopOwner] OTP status check failed:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to check OTP status.",
+    });
+  }
+};
+
+// Verify OTP and authenticate the Shop Owner.
 const loginShopOwner = async (req, res) => {
   try {
     const { phone, otp } = req.body;
@@ -92,7 +166,6 @@ const loginShopOwner = async (req, res) => {
       });
     }
 
-    // 7. Restrict development OTP verification to development mode.
     if (process.env.NODE_ENV !== "development") {
       return res.status(503).json({
         success: false,
@@ -100,19 +173,30 @@ const loginShopOwner = async (req, res) => {
       });
     }
 
-    // 8. Retrieve the OTP session for this phone number.
-    const otpSession = shopOwnerOtps.get(phone.trim());
+    // Retrieve the authorized store and its OTP fields.
+    const store = await Store.findOne({
+      contactNumber: phone.trim(),
+    }).select("+otp +expiresAt");
 
-    if (!otpSession) {
+    if (!store) {
+      return res.status(403).json({
+        success: false,
+        message: "This phone number is not authorized for a store.",
+      });
+    }
+
+    if (!store.otp || !store.expiresAt) {
       return res.status(401).json({
         success: false,
         message: "Please request an OTP before logging in.",
       });
     }
 
-    // 9. Reject and remove expired OTP sessions.
-    if (Date.now() >= otpSession.expiresAt) {
-      shopOwnerOtps.delete(phone.trim());
+    // Check OTP expiration.
+    if (Date.now() >= store.expiresAt.getTime()) {
+      store.otp = null;
+      store.expiresAt = null;
+      await store.save();
 
       return res.status(401).json({
         success: false,
@@ -120,43 +204,40 @@ const loginShopOwner = async (req, res) => {
       });
     }
 
-    // 10. Verify the submitted OTP.
-    if (otp !== otpSession.otp) {
-      otpSession.attempts += 1;
+    // Compare submitted OTP with the stored hash.
+    const isOtpValid = await bcrypt.compare(otp, store.otp);
 
-      if (otpSession.attempts >= 5) {
-        shopOwnerOtps.delete(phone.trim());
-
-        return res.status(401).json({
-          success: false,
-          message: "Too many incorrect attempts. Please request a new OTP.",
-        });
-      }
-
+    if (!isOtpValid) {
       return res.status(401).json({
         success: false,
         message: "Invalid OTP.",
       });
     }
 
-    // 11. Confirm the phone belongs to an authorized store.
-    const store = await Store.findOne({
-      contactNumber: phone.trim(),
-    }).select("_id name contactNumber isActive");
+    // Atomically consume OTP so it cannot be reused.
+    const consumedOtp = await Store.findOneAndUpdate(
+      {
+        _id: store._id,
+        otp: store.otp,
+        expiresAt: { $gt: new Date() },
+      },
+      {
+        $set: {
+          otp: null,
+          expiresAt: null,
+        },
+      },
+      { new: false },
+    ).select("_id");
 
-    if (!store) {
-      shopOwnerOtps.delete(phone.trim());
-
-      return res.status(403).json({
+    if (!consumedOtp) {
+      return res.status(401).json({
         success: false,
-        message: "This phone number is not authorized for a store.",
+        message: "OTP has expired or has already been used.",
       });
     }
 
-    // 12. Consume the OTP after successful verification.
-    shopOwnerOtps.delete(phone.trim());
-
-    // 13. Create the Shop Owner authentication token.
+    // Generate the Shop Owner authentication token.
     const token = jwt.sign(
       {
         role: "shopOwner",
@@ -175,11 +256,11 @@ const loginShopOwner = async (req, res) => {
       data: {
         token,
         store: {
-  id: store._id,
-  name: store.name,
-  contactNumber: store.contactNumber,
-  isActive: store.isActive,
-},
+          id: store._id,
+          name: store.name,
+          contactNumber: store.contactNumber,
+          isActive: store.isActive,
+        },
       },
     });
   } catch (error) {
@@ -191,6 +272,7 @@ const loginShopOwner = async (req, res) => {
     });
   }
 };
+
 
 // Get the authenticated Shop Owner's store details.
 const getShopOwnerDetails = async (req, res) => {
@@ -357,4 +439,5 @@ module.exports = {
   getShopOwnerDetails,
   sendShopOwnerOtp,
   getShopOwnerDashboard,
+  getShopOwnerOtpStatus,
 };
