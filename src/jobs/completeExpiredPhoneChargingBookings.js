@@ -2,7 +2,7 @@ const Booking = require("../models/Booking");
 
 let isRunning = false;
 
-const completeExpiredPhoneChargingBookings = async () => {
+const completeExpiredBookings = async () => {
   if (isRunning) return;
 
   isRunning = true;
@@ -10,7 +10,8 @@ const completeExpiredPhoneChargingBookings = async () => {
   try {
     const now = new Date();
 
-    const result = await Booking.updateMany(
+    // Automatically complete expired Phone Charging sessions.
+    const phoneChargingResult = await Booking.updateMany(
       {
         service: "Phone Charging",
         status: "confirmed",
@@ -26,14 +27,37 @@ const completeExpiredPhoneChargingBookings = async () => {
       },
     );
 
-    if (result.modifiedCount > 0) {
+    if (phoneChargingResult.modifiedCount > 0) {
       console.log(
-        `[Phone Charging] Automatically completed ${result.modifiedCount} expired session(s).`,
+        `[Phone Charging] Automatically completed ${phoneChargingResult.modifiedCount} expired session(s).`,
+      );
+    }
+
+    // Automatically complete Pick Me Later bookings after collection time.
+    const pickMeLaterResult = await Booking.updateMany(
+      {
+        service: "Pick Me Later",
+        status: "confirmed",
+        endAt: {
+          $ne: null,
+          $lte: now,
+        },
+      },
+      {
+        $set: {
+          status: "completed",
+        },
+      },
+    );
+
+    if (pickMeLaterResult.modifiedCount > 0) {
+      console.log(
+        `[Pick Me Later] Automatically completed ${pickMeLaterResult.modifiedCount} expired booking(s).`,
       );
     }
   } catch (error) {
     console.error(
-      "[Phone Charging] Automatic completion failed:",
+      "[Booking] Automatic completion failed:",
       error.message,
     );
   } finally {
@@ -43,13 +67,10 @@ const completeExpiredPhoneChargingBookings = async () => {
 
 const startPhoneChargingCompletionJob = () => {
   // Run once immediately when the server starts.
-  completeExpiredPhoneChargingBookings();
+  completeExpiredBookings();
 
-  // Check for expired sessions every 30 seconds.
-  const interval = setInterval(
-    completeExpiredPhoneChargingBookings,
-    30 * 1000,
-  );
+  // Check expired bookings every 30 seconds.
+  const interval = setInterval(completeExpiredBookings, 30 * 1000);
 
   return interval;
 };

@@ -879,19 +879,6 @@ const getShopOwnerBookings = async (req, res) => {
     const bookings = fetchedBookings.slice(0, limit);
 
     const bookingsWithActions = bookings.map((booking) => {
-      let nextAction = null;
-
-      // Only Pick Me Later requires a Shop Owner completion action.
-      if (
-        booking.service === "Pick Me Later" &&
-        booking.status === "confirmed"
-      ) {
-        nextAction = {
-          label: "Mark Collected",
-          status: "completed",
-        };
-      }
-
       return {
         ...booking,
         customerName:
@@ -903,7 +890,6 @@ const getShopOwnerBookings = async (req, res) => {
             ? decryptPickupPin(booking.pinEncrypted)
             : null,
         pinEncrypted: undefined,
-        nextAction,
       };
     });
 
@@ -997,6 +983,14 @@ const updatePhoneChargingBookingStatus = async (req, res) => {
         message: "Booking not found.",
       });
     }
+
+    // Pick Me Later bookings are completed automatically after endAt.
+    // Shop Owners cannot manually complete them.
+    return res.status(403).json({
+      success: false,
+      message:
+        "Pick Me Later bookings are completed automatically at the collection time.",
+    });
 
     if (booking.service === "Phone Charging") {
       if (booking.status !== "confirmed" || status !== "completed") {
