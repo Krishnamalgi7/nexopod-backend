@@ -942,7 +942,7 @@ const getShopOwnerBookings = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("[Booking] Failed to fetch store bookings:", error.message);
+    console.error("[Booking] Failed to fetch store bookings :", error.message);
 
     return res.status(500).json({
       success: false,
