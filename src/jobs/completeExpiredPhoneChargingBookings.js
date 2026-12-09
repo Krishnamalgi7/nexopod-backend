@@ -32,29 +32,6 @@ const completeExpiredBookings = async () => {
         `[Phone Charging] Automatically completed ${phoneChargingResult.modifiedCount} expired session(s).`,
       );
     }
-
-    // Automatically complete Pick Me Later bookings after collection time.
-    const pickMeLaterResult = await Booking.updateMany(
-      {
-        service: "Pick Me Later",
-        status: "confirmed",
-        endAt: {
-          $ne: null,
-          $lte: now,
-        },
-      },
-      {
-        $set: {
-          status: "completed",
-        },
-      },
-    );
-
-    if (pickMeLaterResult.modifiedCount > 0) {
-      console.log(
-        `[Pick Me Later] Automatically completed ${pickMeLaterResult.modifiedCount} expired booking(s).`,
-      );
-    }
   } catch (error) {
     console.error(
       "[Booking] Automatic completion failed:",

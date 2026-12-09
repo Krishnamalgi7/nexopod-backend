@@ -4,9 +4,12 @@ const {
   createPhoneChargingBooking,
   createPickMeLaterBooking,
   verifyPickMeLaterPicker,
+    getPickMeLaterCollectionSummary,
+  collectPickMeLaterItems,
 } = require("../controllers/bookingController");
 
 const { verifyOtpLimiter } = require("../middleware/otpRateLimit");
+const pickerSessionVerify = require("../middleware/pickerSessionVerify");
 const uploadPickMeLaterImages = require("../middleware/uploadPickMeLaterImages");
 const router = express.Router();
 
@@ -25,6 +28,20 @@ router.post(
   "/pick-me-later/verify/:token",
   verifyOtpLimiter,
   verifyPickMeLaterPicker,
+);
+
+// Get the current selection's pricing summary.
+router.post(
+  "/pick-me-later/:bookingId/summary",
+  pickerSessionVerify,
+  getPickMeLaterCollectionSummary,
+);
+
+// Collect selected Pick Me Later item types using the picker's session.
+router.post(
+  "/pick-me-later/:bookingId/collect",
+  pickerSessionVerify,
+  collectPickMeLaterItems,
 );
 
 module.exports = router;

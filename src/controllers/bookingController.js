@@ -11,7 +11,6 @@ const Customer = require("../models/Customer");
 const Notification = require("../models/Notification");
 const CustomerNotification = require("../models/CustomerNotification");
 const {
-  generatePickupPin,
   hashPickupPin,
   encryptPickupPin,
   decryptPickupPin,
@@ -20,7 +19,7 @@ const {
   encryptPickerToken,
 } = require("../utils/pickMeLaterPinUtils");
 const { verifyOtpLimiter } = require("../middleware/otpRateLimit");
-const { randomInt } = require("crypto");
+const { randomInt, randomBytes } = require("crypto");
 const pickMeLaterUploadRoot = path.resolve("uploads/pickme");
 
 const notifyStoreBooking = (event, booking, customerName) => {
@@ -389,10 +388,32 @@ const createPickMeLaterBooking = async (req, res) => {
       assignPicker: assignPickerValue,
       pickerName,
       pickerPhone,
+      pickers,
+      pickupPin,
+      termsAccepted,
     } = req.body;
 
-    const assignPicker =
+    if (
+      assignPickerValue !== true &&
+      assignPickerValue !== false &&
+      assignPickerValue !== "true" &&
+      assignPickerValue !== "false"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid picker assignment value.",
+      });
+    }
+
+    const shouldAssignPicker =
       assignPickerValue === true || assignPickerValue === "true";
+
+    if (termsAccepted !== true && termsAccepted !== "true") {
+      return res.status(400).json({
+        success: false,
+        message: "Please accept the terms and conditions to continue.",
+      });
+    }
 
     if (
       typeof storeId !== "string" ||
@@ -456,6 +477,8 @@ const createPickMeLaterBooking = async (req, res) => {
       });
     }
 
+    const estimatedPayableAmount = normalizedItems.length * 15;
+
     // Require 1 to 3 photos for every Pick Me Later booking.
     if (
       !Array.isArray(req.files) ||
@@ -468,34 +491,73 @@ const createPickMeLaterBooking = async (req, res) => {
       });
     }
 
-    if (
-      assignPicker !== "true" &&
-      assignPicker !== "false" &&
-      typeof assignPicker !== "boolean"
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid picker assignment selection.",
-      });
+    let parsedPickers = pickers;
+
+    if (typeof parsedPickers === "string") {
+      try {
+        parsedPickers = JSON.parse(parsedPickers);
+      } catch {
+        parsedPickers = null;
+      }
     }
 
-    const shouldAssignPicker = assignPicker === true || assignPicker === "true";
-
-    const trimmedPickerName =
-      typeof pickerName === "string" ? pickerName.trim() : "";
-
-    const normalizedPickerPhone =
-      typeof pickerPhone === "string" ? pickerPhone.trim() : "";
+    // Support both the existing single-picker request and future multiple pickers.
+    const submittedPickers =
+      Array.isArray(parsedPickers) && parsedPickers.length > 0
+        ? parsedPickers
+        : [{ pickerName, pickerPhone }];
 
     if (
       shouldAssignPicker &&
-      (trimmedPickerName.length < 2 ||
-        trimmedPickerName.length > 100 ||
-        !/^[0-9]{10}$/.test(normalizedPickerPhone))
+      submittedPickers.some(
+        (picker) =>
+          !picker || typeof picker !== "object" || Array.isArray(picker),
+      )
     ) {
       return res.status(400).json({
         success: false,
-        message: "Enter a valid picker name and 10-digit phone number.",
+        message: "Invalid picker details. Please check the picker list.",
+      });
+    }
+
+    const normalizedPickers = shouldAssignPicker
+      ? submittedPickers.map((picker) => ({
+          pickerName:
+            typeof picker.pickerName === "string"
+              ? picker.pickerName.trim()
+              : "",
+          pickerPhone:
+            typeof picker.pickerPhone === "string"
+              ? picker.pickerPhone.trim()
+              : "",
+        }))
+      : [];
+
+    const pickerPhones = normalizedPickers.map((picker) => picker.pickerPhone);
+
+    if (
+      shouldAssignPicker &&
+      (normalizedPickers.length < 1 ||
+        normalizedPickers.length > 20 ||
+        normalizedPickers.some(
+          (picker) =>
+            picker.pickerName.length < 2 ||
+            picker.pickerName.length > 100 ||
+            !/^[0-9]{10}$/.test(picker.pickerPhone),
+        ) ||
+        new Set(pickerPhones).size !== pickerPhones.length)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Enter 1 to 20 valid pickers with unique 10-digit mobile numbers.",
+      });
+    }
+
+    if (shouldAssignPicker && !/^\d{4}$/.test(pickupPin || "")) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid 4-digit pickup PIN.",
       });
     }
 
@@ -651,12 +713,23 @@ const createPickMeLaterBooking = async (req, res) => {
     }
 
     // Save the storage booking.
-    // Generate a secure pickup PIN for this booking.
-    const pickupPin = shouldAssignPicker ? generatePickupPin() : null;
+    // Securely store the customer-created pickup PIN.
+    const customerPickupPin = shouldAssignPicker ? pickupPin : null;
 
-    const pinHash = pickupPin ? await hashPickupPin(pickupPin) : null;
+    const pinHash = customerPickupPin
+      ? await hashPickupPin(customerPickupPin)
+      : null;
 
-    const pinEncrypted = pickupPin ? encryptPickupPin(pickupPin) : null;
+    const pinEncrypted = customerPickupPin
+      ? encryptPickupPin(customerPickupPin)
+      : null;
+
+    // Development testing only: display the pickup PIN in the backend terminal.
+    if (process.env.NODE_ENV !== "production" && customerPickupPin) {
+      console.log(
+        `[Pick Me Later] Development pickup PIN: ${customerPickupPin}`,
+      );
+    }
 
     // Generate a secure pickup link token for an assigned picker.
     const pickerToken = shouldAssignPicker ? generatePickerToken() : null;
@@ -702,11 +775,23 @@ const createPickMeLaterBooking = async (req, res) => {
 
       // Store all submitted items and common booking photos.
       items: normalizedItems,
+      estimatedPayableAmount,
       itemPhotos,
 
       assignPicker: shouldAssignPicker,
-      pickerName: shouldAssignPicker ? trimmedPickerName : null,
-      pickerPhone: shouldAssignPicker ? normalizedPickerPhone : null,
+      // Keep legacy fields populated using the first assigned picker.
+      pickerName: shouldAssignPicker ? normalizedPickers[0].pickerName : null,
+      pickerPhone: shouldAssignPicker ? normalizedPickers[0].pickerPhone : null,
+      // Each picker gets an independent verification and collection session.
+      pickers: normalizedPickers.map((picker, index) => ({
+        serialNumber: index + 1,
+        pickerName: picker.pickerName,
+        pickerPhone: picker.pickerPhone,
+        verifiedAt: null,
+        pinAttempts: 0,
+      })),
+      termsAccepted: true,
+      termsAcceptedAt: new Date(),
       pinHash,
       pinEncrypted,
       pinExpiresAt: shouldAssignPicker ? selectedEndAt : null,
@@ -727,10 +812,27 @@ const createPickMeLaterBooking = async (req, res) => {
     delete bookingResponse.pickerTokenHash;
     delete bookingResponse.pickerTokenEncrypted;
 
+    const frontendUrl = (
+      process.env.CLIENT_URL || "http://localhost:3000"
+    ).replace(/\/$/, "");
+
+    // Display the pickup link for manual testing during development.
+    if (pickerToken && process.env.NODE_ENV !== "production") {
+      console.info(
+        "[Pick Me Later] Picker access link:",
+        `${frontendUrl}/picker/verify?token=${encodeURIComponent(pickerToken)}`,
+      );
+    }
+
     return res.status(201).json({
       success: true,
       message: "Pick Me Later storage booking created successfully.",
-      data: bookingResponse,
+      data: {
+        ...bookingResponse,
+        pickerAccessLink: pickerToken
+          ? `${frontendUrl}/picker/verify?token=${encodeURIComponent(pickerToken)}`
+          : null,
+      },
     });
   } catch (error) {
     // Remove uploaded photos if the booking was not created.
@@ -974,7 +1076,7 @@ const updatePhoneChargingBookingStatus = async (req, res) => {
     const booking = await Booking.findOne({
       _id: bookingId,
       storeId: req.store._id,
-      service: "Pick Me Later",
+      service: "Phone Charging",
     });
 
     if (!booking) {
@@ -984,29 +1086,11 @@ const updatePhoneChargingBookingStatus = async (req, res) => {
       });
     }
 
-    // Pick Me Later bookings are completed automatically after endAt.
-    // Shop Owners cannot manually complete them.
-    return res.status(403).json({
-      success: false,
-      message:
-        "Pick Me Later bookings are completed automatically at the collection time.",
-    });
-
     if (booking.service === "Phone Charging") {
       if (booking.status !== "confirmed" || status !== "completed") {
         return res.status(409).json({
           success: false,
           message: "Invalid Phone Charging booking status transition.",
-        });
-      }
-    }
-
-    if (booking.service === "Pick Me Later") {
-      if (booking.status !== "confirmed" || status !== "completed") {
-        return res.status(409).json({
-          success: false,
-          message:
-            "Pick Me Later booking can only be completed when the phone is collected.",
         });
       }
     }
@@ -1032,61 +1116,6 @@ const updatePhoneChargingBookingStatus = async (req, res) => {
         message:
           "Booking status has already changed. Please refresh and try again.",
       });
-    }
-
-    // Delete Pick Me Later photos after successful collection.
-    if (
-      booking.service === "Pick Me Later" &&
-      Array.isArray(booking.itemPhotos) &&
-      booking.itemPhotos.length > 0
-    ) {
-      const photoFolderNames = new Set();
-
-      for (const photo of booking.itemPhotos) {
-        const match =
-          typeof photo.path === "string"
-            ? photo.path.match(/^\/uploads\/pickme\/([^/]+)\//)
-            : null;
-
-        if (match) {
-          photoFolderNames.add(match[1]);
-        }
-      }
-
-      let photosRemoved = true;
-
-      for (const folderName of photoFolderNames) {
-        const folderPath = path.resolve(pickMeLaterUploadRoot, folderName);
-
-        if (!folderPath.startsWith(`${pickMeLaterUploadRoot}${path.sep}`)) {
-          photosRemoved = false;
-          continue;
-        }
-
-        try {
-          await fs.rm(folderPath, {
-            recursive: true,
-            force: true,
-          });
-        } catch (cleanupError) {
-          photosRemoved = false;
-          console.error(
-            "[Booking] Failed to delete collected item photos:",
-            cleanupError.message,
-          );
-        }
-      }
-
-      // Keep the booking and item details, but clear photo references
-      // only when the photo folders have been removed successfully.
-      if (photosRemoved) {
-        await Booking.updateOne(
-          { _id: booking._id },
-          { $set: { itemPhotos: [] } },
-        );
-
-        updatedBooking.itemPhotos = [];
-      }
     }
 
     if (status === "completed") {
@@ -1493,26 +1522,29 @@ const getPickMeLaterAvailability = async (req, res) => {
   }
 };
 
-// Verify the nominated picker using their secure link token and six-digit PIN.
+// Verify an assigned picker and issue an independent collection session.
 const verifyPickMeLaterPicker = async (req, res) => {
   try {
     const { token } = req.params;
-    const { pin } = req.body;
+    const { pin, pickerPhone } = req.body;
 
     if (
       typeof token !== "string" ||
       !/^[a-fA-F0-9]{64}$/.test(token) ||
       typeof pin !== "string" ||
-      !/^[0-9]{6}$/.test(pin)
+      !/^[0-9]{4}$/.test(pin) ||
+      typeof pickerPhone !== "string" ||
+      !/^[0-9]{10}$/.test(pickerPhone.trim())
     ) {
       return res.status(400).json({
         success: false,
-        message: "Invalid pickup link or PIN.",
+        message: "Invalid pickup link, mobile number, or PIN.",
       });
     }
 
     const now = new Date();
     const tokenHash = hashPickerToken(token);
+    const normalizedPhone = pickerPhone.trim();
 
     const booking = await Booking.findOne({
       pickerTokenHash: tokenHash,
@@ -1521,16 +1553,34 @@ const verifyPickMeLaterPicker = async (req, res) => {
       assignPicker: true,
       pickerTokenExpiresAt: { $gt: now },
       pinExpiresAt: { $gt: now },
-      pickerTokenUsedAt: null,
-      pinUsedAt: null,
-      pickerVerifiedAt: null,
-      pinAttempts: { $lt: 5 },
     }).select("+pickerTokenHash +pinHash");
 
     if (!booking) {
       return res.status(400).json({
         success: false,
-        message: "Pickup link is invalid, expired, or already used.",
+        message: "Pickup link is invalid or expired.",
+      });
+    }
+
+    const picker = booking.pickers.find(
+      (entry) => entry.pickerPhone === normalizedPhone,
+    );
+
+    console.warn(
+      `[Pick Me Later] Picker verification failed. Booking: ${booking._id}, Picker: ${picker.serialNumber}`,
+    );
+
+    if (!picker) {
+      return res.status(400).json({
+        success: false,
+        message: "Mobile number or pickup PIN is incorrect.",
+      });
+    }
+
+    if (picker.pinAttempts >= 5) {
+      return res.status(429).json({
+        success: false,
+        message: "Maximum verification attempts reached.",
       });
     }
 
@@ -1541,58 +1591,88 @@ const verifyPickMeLaterPicker = async (req, res) => {
         {
           _id: booking._id,
           status: "confirmed",
-          pinAttempts: { $lt: 5 },
-          pinUsedAt: null,
-          pickerVerifiedAt: null,
+          pickers: {
+            $elemMatch: {
+              serialNumber: picker.serialNumber,
+              pickerPhone: normalizedPhone,
+              pinAttempts: { $lt: 5 },
+            },
+          },
         },
         {
-          $inc: { pinAttempts: 1 },
+          $inc: {
+            "pickers.$.pinAttempts": 1,
+          },
         },
       );
 
       return res.status(400).json({
         success: false,
-        message: "Incorrect PIN. Please try again.",
+        message: "Mobile number or pickup PIN is incorrect.",
       });
     }
 
-    // Atomically consume the token and PIN to prevent reuse.
+    // Generate an independent session for this picker.
+    const sessionToken = randomBytes(32).toString("hex");
+    const sessionTokenHash = hashPickerToken(sessionToken);
+
+    // Keep the session valid only until the booking collection deadline.
+    const sessionExpiresAt = booking.endAt;
+
     const verifiedBooking = await Booking.findOneAndUpdate(
       {
         _id: booking._id,
+        service: "Pick Me Later",
+        status: "confirmed",
         pickerTokenHash: tokenHash,
         pickerTokenExpiresAt: { $gt: now },
         pinExpiresAt: { $gt: now },
-        pickerTokenUsedAt: null,
-        pinUsedAt: null,
-        pickerVerifiedAt: null,
-        pinAttempts: { $lt: 5 },
+        pickers: {
+          $elemMatch: {
+            serialNumber: picker.serialNumber,
+            pickerPhone: normalizedPhone,
+            pinAttempts: { $lt: 5 },
+          },
+        },
       },
       {
         $set: {
-          pickerVerifiedAt: now,
-          pinUsedAt: now,
-          pickerTokenUsedAt: now,
+          "pickers.$.verifiedAt": now,
+          "pickers.$.sessionTokenHash": sessionTokenHash,
+          "pickers.$.sessionTokenExpiresAt": sessionExpiresAt,
         },
       },
       { new: true },
-    ).select("_id pickerName pickerVerifiedAt");
+    ).select("_id pickers items itemPhotos");
 
     if (!verifiedBooking) {
       return res.status(409).json({
         success: false,
         message:
-          "Pickup verification could not be completed. Please try again.",
+          "Picker verification could not be completed. Please try again.",
       });
     }
+
+    const verifiedPicker = verifiedBooking.pickers.find(
+      (entry) => entry.serialNumber === picker.serialNumber,
+    );
+
+    console.info(
+      `[Pick Me Later] Picker verification successful. Booking: ${verifiedBooking._id}, Picker: ${verifiedPicker.serialNumber}`,
+    );
 
     return res.status(200).json({
       success: true,
       message: "Picker verified successfully.",
       data: {
         bookingId: verifiedBooking._id,
-        pickerName: verifiedBooking.pickerName,
-        verifiedAt: verifiedBooking.pickerVerifiedAt,
+        pickerName: verifiedPicker.pickerName,
+        pickerSerialNumber: verifiedPicker.serialNumber,
+        verifiedAt: verifiedPicker.verifiedAt,
+        sessionToken,
+        sessionExpiresAt: verifiedPicker.sessionTokenExpiresAt,
+        items: verifiedBooking.items,
+        itemPhotos: verifiedBooking.itemPhotos,
       },
     });
   } catch (error) {
@@ -1602,6 +1682,285 @@ const verifyPickMeLaterPicker = async (req, res) => {
       success: false,
       message: "Unable to verify picker.",
     });
+  }
+};
+
+// Calculate the payable summary for the picker's current selection.
+const getPickMeLaterCollectionSummary = async (req, res) => {
+  try {
+    const { itemIds } = req.body;
+    const booking = req.pickerBooking;
+
+    if (
+      !Array.isArray(itemIds) ||
+      itemIds.length > 20 ||
+      itemIds.some(
+        (id) => typeof id !== "string" || !mongoose.Types.ObjectId.isValid(id),
+      ) ||
+      new Set(itemIds).size !== itemIds.length
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid item selection.",
+      });
+    }
+
+    const selectedItems = booking.items.filter((item) =>
+      itemIds.includes(item._id.toString()),
+    );
+
+    if (selectedItems.length !== itemIds.length) {
+      return res.status(400).json({
+        success: false,
+        message: "One or more selected items do not belong to this booking.",
+      });
+    }
+
+    if (selectedItems.some((item) => item.collectionStatus !== "available")) {
+      return res.status(409).json({
+        success: false,
+        message: "One or more selected items are no longer available.",
+      });
+    }
+
+    const itemCount = selectedItems.length;
+    const amount = itemCount * 15;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        itemCount,
+        pricePerBox: 15,
+        amount,
+      },
+    });
+  } catch (error) {
+    console.error(
+      "[Pick Me Later] Collection summary failed:",
+      error.message,
+    );
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to calculate collection summary.",
+    });
+  }
+};
+
+// Collect selected Pick Me Later item types.
+const collectPickMeLaterItems = async (req, res) => {
+  const session = await mongoose.startSession();
+
+  try {
+    const { bookingId } = req.params;
+    const { itemIds } = req.body;
+
+    if (
+      !Array.isArray(itemIds) ||
+      itemIds.length < 1 ||
+      itemIds.length > 20 ||
+      itemIds.some(
+        (id) => typeof id !== "string" || !mongoose.Types.ObjectId.isValid(id),
+      ) ||
+      new Set(itemIds).size !== itemIds.length
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Select valid items for collection.",
+      });
+    }
+
+    const now = new Date();
+    const pickerSerialNumber = req.picker.serialNumber;
+    const sessionTokenHash = req.picker.sessionTokenHash;
+
+    let responseData = null;
+    let collectionError = null;
+
+    await session.withTransaction(async () => {
+      const booking = await Booking.findOne({
+        _id: bookingId,
+        service: "Pick Me Later",
+        status: "confirmed",
+        pickers: {
+          $elemMatch: {
+            serialNumber: pickerSerialNumber,
+            sessionTokenHash,
+            sessionTokenExpiresAt: { $gt: now },
+            verifiedAt: { $ne: null },
+          },
+        },
+      }).session(session);
+
+      if (!booking) {
+        collectionError = {
+          status: 401,
+          message: "Picker session is invalid or expired.",
+        };
+        return;
+      }
+
+      const selectedItems = booking.items.filter((item) =>
+        itemIds.includes(item._id.toString()),
+      );
+
+      if (selectedItems.length !== itemIds.length) {
+        collectionError = {
+          status: 400,
+          message: "One or more selected items do not belong to this booking.",
+        };
+        return;
+      }
+
+      if (selectedItems.some((item) => item.collectionStatus !== "available")) {
+        collectionError = {
+          status: 409,
+          message: "One or more selected items have already been collected.",
+        };
+        return;
+      }
+
+      // Backend owns the collection price: ₹15 per item type, not per quantity.
+      const itemCount = selectedItems.length;
+      const amount = itemCount * 15;
+
+      for (const item of selectedItems) {
+        item.collectionStatus = "collected";
+        item.collectedByPickerSerialNumber = pickerSerialNumber;
+        item.collectedAt = now;
+      }
+
+      booking.collections.push({
+        pickerSerialNumber,
+        itemIds: selectedItems.map((item) => item._id),
+        itemCount,
+        amount,
+        collectedAt: now,
+      });
+
+      const allItemsCollected = booking.items.every(
+        (item) => item.collectionStatus === "collected",
+      );
+
+      if (allItemsCollected) {
+        booking.status = "completed";
+      }
+
+      await booking.save({ session });
+
+      responseData = {
+        bookingId: booking._id,
+        pickerSerialNumber,
+        collectedItems: selectedItems.map((item) => ({
+          id: item._id,
+          name: item.name,
+          quantity: item.quantity,
+          collectionStatus: item.collectionStatus,
+        })),
+        itemCount,
+        amount,
+        remainingItems: booking.items.filter(
+          (item) => item.collectionStatus === "available",
+        ).length,
+        bookingStatus: booking.status,
+        collectedAt: now,
+      };
+    });
+
+    if (collectionError) {
+      return res.status(collectionError.status).json({
+        success: false,
+        message: collectionError.message,
+      });
+    }
+
+    let completedBooking = null;
+    // Notify the Shop Owner only when every item has been collected.
+    if (responseData?.bookingStatus === "completed") {
+      completedBooking = await Booking.findById(bookingId)
+  .select("storeId service status customerName itemPhotos")
+  .lean();
+
+      if (completedBooking) {
+        try {
+          await createStoreNotification(
+            "booking_completed",
+            completedBooking,
+            completedBooking.customerName,
+          );
+        } catch (notificationError) {
+          console.error(
+            "[Pick Me Later] Booking completion notification failed:",
+            notificationError.message,
+          );
+        }
+      }
+    }
+
+if (
+  completedBooking &&
+  Array.isArray(completedBooking.itemPhotos) &&
+  completedBooking.itemPhotos.length > 0
+) {
+      const photoFolderNames = new Set();
+
+      for (const photo of completedBooking.itemPhotos) {
+        const match =
+          typeof photo.path === "string"
+            ? photo.path.match(/^\/uploads\/pickme\/([^/]+)\//)
+            : null;
+
+        if (match) {
+          photoFolderNames.add(match[1]);
+        }
+      }
+
+      let photosRemoved = true;
+
+      for (const folderName of photoFolderNames) {
+        const folderPath = path.resolve(pickMeLaterUploadRoot, folderName);
+
+        if (!folderPath.startsWith(`${pickMeLaterUploadRoot}${path.sep}`)) {
+          photosRemoved = false;
+          continue;
+        }
+
+        try {
+          await fs.rm(folderPath, {
+            recursive: true,
+            force: true,
+          });
+        } catch (cleanupError) {
+          photosRemoved = false;
+          console.error(
+            "[Booking] Failed to delete collected item photos:",
+            cleanupError.message,
+          );
+        }
+      }
+
+      if (photosRemoved) {
+        await Booking.updateOne(
+          { _id: bookingId },
+          { $set: { itemPhotos: [] } },
+        );
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Selected items collected successfully.",
+      data: responseData,
+    });
+  } catch (error) {
+    console.error("[Pick Me Later] Item collection failed:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to collect selected items.",
+    });
+  } finally {
+    await session.endSession();
   }
 };
 
@@ -1615,4 +1974,6 @@ module.exports = {
   getPickMeLaterAvailability,
   cancelCustomerBooking,
   verifyPickMeLaterPicker,
+  getPickMeLaterCollectionSummary,
+  collectPickMeLaterItems,
 };

@@ -124,7 +124,7 @@ const bookingSchema = new mongoose.Schema(
       default: null,
     },
 
-    // Multiple items stored under one Pick Me Later booking.
+        // Multiple items stored and tracked individually for Pick Me Later.
     items: [
       {
         name: {
@@ -140,8 +140,27 @@ const bookingSchema = new mongoose.Schema(
           min: 1,
           max: 100,
         },
+        collectionStatus: {
+          type: String,
+          enum: ["available", "collected"],
+          default: "available",
+        },
+        collectedByPickerSerialNumber: {
+          type: Number,
+          default: null,
+        },
+        collectedAt: {
+          type: Date,
+          default: null,
+        },
       },
     ],
+
+    estimatedPayableAmount: {
+  type: Number,
+  min: 0,
+  default: null,
+},
 
     // Common photos uploaded for the entire Pick Me Later booking.
     itemPhotos: [
@@ -183,14 +202,92 @@ const bookingSchema = new mongoose.Schema(
       default: null,
     },
 
-    // Secure token used to identify the booking from the pickup link.
-    pickerTokenHash: {
-      type: String,
-      default: null,
-      select: false,
+        // Multiple-picker-ready structure for Pick Me Later.
+    pickers: [
+      {
+        serialNumber: {
+          type: Number,
+          required: true,
+          min: 1,
+        },
+        pickerName: {
+          type: String,
+          required: true,
+          trim: true,
+          minlength: 2,
+          maxlength: 100,
+        },
+        pickerPhone: {
+          type: String,
+          required: true,
+          trim: true,
+          match: /^[0-9]{10}$/,
+        },
+        verifiedAt: {
+          type: Date,
+          default: null,
+        },
+        pinAttempts: {
+          type: Number,
+          default: 0,
+        },
+                // Independent session credential for this picker.
+        sessionTokenHash: {
+          type: String,
+          default: null,
+          select: false,
+        },
+        sessionTokenExpiresAt: {
+          type: Date,
+          default: null,
+        },
+      },
+    ],
+
+        // Record each partial or complete item collection.
+    collections: [
+      {
+        pickerSerialNumber: {
+          type: Number,
+          required: true,
+          min: 1,
+        },
+        itemIds: [
+          {
+            type: mongoose.Schema.Types.ObjectId,
+            required: true,
+          },
+        ],
+        itemCount: {
+          type: Number,
+          required: true,
+          min: 1,
+        },
+        amount: {
+          type: Number,
+          required: true,
+          min: 0,
+        },
+        collectedAt: {
+          type: Date,
+          default: Date.now,
+        },
+      },
+    ],
+
+        // Record the customer's acceptance of Pick Me Later terms.
+    termsAccepted: {
+      type: Boolean,
+      default: false,
     },
 
-    pickerTokenEncrypted: {
+    termsAcceptedAt: {
+      type: Date,
+      default: null,
+    },
+
+    // Secure token used to identify the booking from the pickup link.
+    pickerTokenHash: {
       type: String,
       default: null,
       select: false,
