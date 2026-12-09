@@ -4,7 +4,8 @@ const {
   createPhoneChargingBooking,
   createPickMeLaterBooking,
   verifyPickMeLaterPicker,
-    getPickMeLaterCollectionSummary,
+  verifyPickMeLaterPickerByStore,
+  getPickMeLaterCollectionSummary,
   collectPickMeLaterItems,
 } = require("../controllers/bookingController");
 
@@ -23,11 +24,18 @@ router.post(
   createPickMeLaterBooking,
 );
 
-// Verify the nominated picker using their link and PIN.
+// Verify the nominated picker using their direct link and PIN.
 router.post(
   "/pick-me-later/verify/:token",
   verifyOtpLimiter,
   verifyPickMeLaterPicker,
+);
+
+// Verify the nominated picker using Store QR, mobile number, and PIN.
+router.post(
+  "/pick-me-later/verify-by-store",
+  verifyOtpLimiter,
+  verifyPickMeLaterPickerByStore,
 );
 
 // Get the current selection's pricing summary.

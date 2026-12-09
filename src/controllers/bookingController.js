@@ -2,7 +2,7 @@ const bcrypt = require("bcrypt");
 const mongoose = require("mongoose");
 const fs = require("fs/promises");
 const path = require("path");
-const { randomUUID } = require("crypto");
+const { randomUUID, randomBytes, randomInt } = require("crypto");
 const { compressAndSaveImage } = require("../utils/imageUtils");
 const Booking = require("../models/Booking");
 const Store = require("../models/Store");
@@ -18,8 +18,7 @@ const {
   hashPickerToken,
   encryptPickerToken,
 } = require("../utils/pickMeLaterPinUtils");
-const { verifyOtpLimiter } = require("../middleware/otpRateLimit");
-const { randomInt, randomBytes } = require("crypto");
+
 const pickMeLaterUploadRoot = path.resolve("uploads/pickme");
 
 const notifyStoreBooking = (event, booking, customerName) => {
@@ -1685,6 +1684,198 @@ const verifyPickMeLaterPicker = async (req, res) => {
   }
 };
 
+// Verify a picker using the Store QR flow and issue an independent collection session.
+const verifyPickMeLaterPickerByStore = async (req, res) => {
+  try {
+    const { storeId, pickerPhone, pin } = req.body;
+
+    if (
+      typeof storeId !== "string" ||
+      !mongoose.Types.ObjectId.isValid(storeId) ||
+      typeof pickerPhone !== "string" ||
+      !/^[0-9]{10}$/.test(pickerPhone.trim()) ||
+      typeof pin !== "string" ||
+      !/^[0-9]{4}$/.test(pin)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid store ID, mobile number, or PIN.",
+      });
+    }
+
+    const now = new Date();
+    const normalizedPhone = pickerPhone.trim();
+
+    // Confirm that the Store is active and offers Pick Me Later.
+    const store = await Store.findOne({
+      _id: storeId,
+      services: "Pick Me Later",
+      $or: [{ isActive: true }, { isActive: { $exists: false } }],
+    }).select("_id");
+
+    if (!store) {
+      return res.status(404).json({
+        success: false,
+        message: "Store not found or Pick Me Later is unavailable.",
+      });
+    }
+
+    // Find active bookings assigned to this picker at this Store.
+    const bookings = await Booking.find({
+      storeId: store._id,
+      service: "Pick Me Later",
+      status: "confirmed",
+      assignPicker: true,
+      pinExpiresAt: { $gt: now },
+      pickers: {
+        $elemMatch: {
+          pickerPhone: normalizedPhone,
+          pinAttempts: { $lt: 5 },
+        },
+      },
+    }).select("+pinHash");
+
+    if (bookings.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Mobile number or pickup PIN is incorrect.",
+      });
+    }
+
+    // Match the customer-set PIN against each eligible booking.
+    const matchingBookings = [];
+
+    for (const booking of bookings) {
+      if (booking.pinHash && (await bcrypt.compare(pin, booking.pinHash))) {
+        matchingBookings.push(booking);
+      }
+    }
+
+    if (matchingBookings.length === 0) {
+      // Count the failed attempt against eligible assignments for this phone.
+      await Promise.all(
+        bookings.map((booking) =>
+          Booking.updateOne(
+            {
+              _id: booking._id,
+              status: "confirmed",
+              pinExpiresAt: { $gt: now },
+              pickers: {
+                $elemMatch: {
+                  pickerPhone: normalizedPhone,
+                  pinAttempts: { $lt: 5 },
+                },
+              },
+            },
+            {
+              $inc: {
+                "pickers.$.pinAttempts": 1,
+              },
+            },
+          ),
+        ),
+      );
+
+      return res.status(400).json({
+        success: false,
+        message: "Mobile number or pickup PIN is incorrect.",
+      });
+    }
+
+    // Never choose arbitrarily if the same PIN matches multiple bookings.
+    if (matchingBookings.length !== 1) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "Unable to identify a unique booking. Please contact the customer.",
+      });
+    }
+
+    const booking = matchingBookings[0];
+
+    const picker = booking.pickers.find(
+      (entry) => entry.pickerPhone === normalizedPhone,
+    );
+
+    if (!picker || picker.pinAttempts >= 5) {
+      return res.status(429).json({
+        success: false,
+        message: "Maximum verification attempts reached.",
+      });
+    }
+
+    // Generate an independent session for this picker.
+    const sessionToken = randomBytes(32).toString("hex");
+    const sessionTokenHash = hashPickerToken(sessionToken);
+
+    // Keep the session valid only until the booking collection deadline.
+    const sessionExpiresAt = booking.endAt;
+
+    const verifiedBooking = await Booking.findOneAndUpdate(
+      {
+        _id: booking._id,
+        storeId: store._id,
+        service: "Pick Me Later",
+        status: "confirmed",
+        assignPicker: true,
+        pinExpiresAt: { $gt: now },
+        pickers: {
+          $elemMatch: {
+            serialNumber: picker.serialNumber,
+            pickerPhone: normalizedPhone,
+            pinAttempts: { $lt: 5 },
+          },
+        },
+      },
+      {
+        $set: {
+          "pickers.$.verifiedAt": now,
+          "pickers.$.sessionTokenHash": sessionTokenHash,
+          "pickers.$.sessionTokenExpiresAt": sessionExpiresAt,
+        },
+      },
+      { new: true },
+    ).select("_id pickers items itemPhotos");
+
+    if (!verifiedBooking) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "Picker verification could not be completed. Please try again.",
+      });
+    }
+
+    const verifiedPicker = verifiedBooking.pickers.find(
+      (entry) => entry.serialNumber === picker.serialNumber,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Picker verified successfully.",
+      data: {
+        bookingId: verifiedBooking._id,
+        pickerName: verifiedPicker.pickerName,
+        pickerSerialNumber: verifiedPicker.serialNumber,
+        verifiedAt: verifiedPicker.verifiedAt,
+        sessionToken,
+        sessionExpiresAt: verifiedPicker.sessionTokenExpiresAt,
+        items: verifiedBooking.items,
+        itemPhotos: verifiedBooking.itemPhotos,
+      },
+    });
+  } catch (error) {
+    console.error(
+      "[Pick Me Later] Store QR picker verification failed:",
+      error.message,
+    );
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to verify picker.",
+    });
+  }
+};
+
 // Calculate the payable summary for the picker's current selection.
 const getPickMeLaterCollectionSummary = async (req, res) => {
   try {
@@ -1735,10 +1926,7 @@ const getPickMeLaterCollectionSummary = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error(
-      "[Pick Me Later] Collection summary failed:",
-      error.message,
-    );
+    console.error("[Pick Me Later] Collection summary failed:", error.message);
 
     return res.status(500).json({
       success: false,
@@ -1878,8 +2066,8 @@ const collectPickMeLaterItems = async (req, res) => {
     // Notify the Shop Owner only when every item has been collected.
     if (responseData?.bookingStatus === "completed") {
       completedBooking = await Booking.findById(bookingId)
-  .select("storeId service status customerName itemPhotos")
-  .lean();
+        .select("storeId service status customerName itemPhotos")
+        .lean();
 
       if (completedBooking) {
         try {
@@ -1897,11 +2085,11 @@ const collectPickMeLaterItems = async (req, res) => {
       }
     }
 
-if (
-  completedBooking &&
-  Array.isArray(completedBooking.itemPhotos) &&
-  completedBooking.itemPhotos.length > 0
-) {
+    if (
+      completedBooking &&
+      Array.isArray(completedBooking.itemPhotos) &&
+      completedBooking.itemPhotos.length > 0
+    ) {
       const photoFolderNames = new Set();
 
       for (const photo of completedBooking.itemPhotos) {
@@ -1974,6 +2162,7 @@ module.exports = {
   getPickMeLaterAvailability,
   cancelCustomerBooking,
   verifyPickMeLaterPicker,
+  verifyPickMeLaterPickerByStore,
   getPickMeLaterCollectionSummary,
   collectPickMeLaterItems,
 };
