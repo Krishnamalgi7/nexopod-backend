@@ -3,7 +3,7 @@ const mongoose = require("mongoose");
 const Booking = require("../models/Booking");
 const { hashPickerToken } = require("../utils/pickMeLaterPinUtils");
 
-// Authenticate a picker using their independently issued session token.
+// Authenticate either a picker or the customer using their collection session.
 const pickerSessionVerify = async (req, res, next) => {
   try {
     const { bookingId } = req.params;
@@ -16,7 +16,7 @@ const pickerSessionVerify = async (req, res, next) => {
     ) {
       return res.status(401).json({
         success: false,
-        message: "Picker authentication is required.",
+        message: "Collection authentication is required.",
       });
     }
 
@@ -25,30 +25,39 @@ const pickerSessionVerify = async (req, res, next) => {
     if (!/^[a-fA-F0-9]{64}$/.test(sessionToken)) {
       return res.status(401).json({
         success: false,
-        message: "Invalid picker session.",
+        message: "Invalid collection session.",
       });
     }
 
     const now = new Date();
     const sessionTokenHash = hashPickerToken(sessionToken);
 
-        const booking = await Booking.findOne({
+    const booking = await Booking.findOne({
       _id: bookingId,
       service: "Pick Me Later",
       status: "confirmed",
-      pickers: {
-        $elemMatch: {
-          sessionTokenHash,
-          sessionTokenExpiresAt: { $gt: now },
-          verifiedAt: { $ne: null },
+      $or: [
+        {
+          pickers: {
+            $elemMatch: {
+              sessionTokenHash,
+              sessionTokenExpiresAt: { $gt: now },
+              verifiedAt: { $ne: null },
+            },
+          },
         },
-      },
-    }).select("+pickers.sessionTokenHash");
+        {
+          customerSessionTokenHash: sessionTokenHash,
+          customerSessionTokenExpiresAt: { $gt: now },
+          customerVerifiedAt: { $ne: null },
+        },
+      ],
+    }).select("+pickers.sessionTokenHash +customerSessionTokenHash");
 
     if (!booking) {
       return res.status(401).json({
         success: false,
-        message: "Picker session is invalid or expired.",
+        message: "Collection session is invalid or expired.",
       });
     }
 
@@ -60,26 +69,35 @@ const pickerSessionVerify = async (req, res, next) => {
         entry.verifiedAt,
     );
 
-    if (!picker) {
+    if (picker) {
+      req.collectorType = "picker";
+      req.picker = picker;
+    } else if (
+      booking.customerSessionTokenHash === sessionTokenHash &&
+      booking.customerSessionTokenExpiresAt > now &&
+      booking.customerVerifiedAt
+    ) {
+      req.collectorType = "customer";
+      req.customerPhone = booking.customerPhone;
+    } else {
       return res.status(401).json({
         success: false,
-        message: "Picker session is invalid or expired.",
+        message: "Collection session is invalid or expired.",
       });
     }
 
     req.pickerBooking = booking;
-    req.picker = picker;
 
     next();
   } catch (error) {
     console.error(
-      "[Pick Me Later] Picker session authentication failed:",
+      "[Pick Me Later] Collection session authentication failed:",
       error.message,
     );
 
     return res.status(500).json({
       success: false,
-      message: "Unable to authenticate picker session.",
+      message: "Unable to authenticate collection session.",
     });
   }
 };

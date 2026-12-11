@@ -61,9 +61,26 @@ const bookingSchema = new mongoose.Schema(
     },
 
     pinUsedAt: {
-      type: Date,
-      default: null,
-    },
+  type: Date,
+  default: null,
+},
+
+// Independent verification session for customer self-collection.
+customerVerifiedAt: {
+  type: Date,
+  default: null,
+},
+
+customerSessionTokenHash: {
+  type: String,
+  default: null,
+  select: false,
+},
+
+customerSessionTokenExpiresAt: {
+  type: Date,
+  default: null,
+},
 
     // Store the selected service.
     service: {
@@ -118,13 +135,7 @@ const bookingSchema = new mongoose.Schema(
       default: null,
     },
 
-    itemQuantity: {
-      type: Number,
-      min: 1,
-      default: null,
-    },
-
-        // Multiple items stored and tracked individually for Pick Me Later.
+    // Multiple items stored and tracked individually for Pick Me Later.
     items: [
       {
         name: {
@@ -134,21 +145,20 @@ const bookingSchema = new mongoose.Schema(
           minlength: 2,
           maxlength: 100,
         },
-        quantity: {
-          type: Number,
-          required: true,
-          min: 1,
-          max: 100,
-        },
         collectionStatus: {
           type: String,
           enum: ["available", "collected"],
           default: "available",
         },
         collectedByPickerSerialNumber: {
-          type: Number,
-          default: null,
-        },
+  type: Number,
+  default: null,
+},
+
+collectedByCustomerPhone: {
+  type: String,
+  default: null,
+},
         collectedAt: {
           type: Date,
           default: null,
@@ -157,10 +167,10 @@ const bookingSchema = new mongoose.Schema(
     ],
 
     estimatedPayableAmount: {
-  type: Number,
-  min: 0,
-  default: null,
-},
+      type: Number,
+      min: 0,
+      default: null,
+    },
 
     // Common photos uploaded for the entire Pick Me Later booking.
     itemPhotos: [
@@ -202,7 +212,7 @@ const bookingSchema = new mongoose.Schema(
       default: null,
     },
 
-        // Multiple-picker-ready structure for Pick Me Later.
+    // Multiple-picker-ready structure for Pick Me Later.
     pickers: [
       {
         serialNumber: {
@@ -231,7 +241,7 @@ const bookingSchema = new mongoose.Schema(
           type: Number,
           default: 0,
         },
-                // Independent session credential for this picker.
+        // Independent session credential for this picker.
         sessionTokenHash: {
           type: String,
           default: null,
@@ -244,38 +254,48 @@ const bookingSchema = new mongoose.Schema(
       },
     ],
 
-        // Record each partial or complete item collection.
+    // Record each partial or complete item collection.
     collections: [
+  {
+    collectorType: {
+      type: String,
+      enum: ["picker", "customer"],
+      required: true,
+    },
+    pickerSerialNumber: {
+      type: Number,
+      min: 1,
+      default: null,
+    },
+    customerPhone: {
+      type: String,
+      match: /^[0-9]{10}$/,
+      default: null,
+    },
+    itemIds: [
       {
-        pickerSerialNumber: {
-          type: Number,
-          required: true,
-          min: 1,
-        },
-        itemIds: [
-          {
-            type: mongoose.Schema.Types.ObjectId,
-            required: true,
-          },
-        ],
-        itemCount: {
-          type: Number,
-          required: true,
-          min: 1,
-        },
-        amount: {
-          type: Number,
-          required: true,
-          min: 0,
-        },
-        collectedAt: {
-          type: Date,
-          default: Date.now,
-        },
+        type: mongoose.Schema.Types.ObjectId,
+        required: true,
       },
     ],
+    itemCount: {
+      type: Number,
+      required: true,
+      min: 1,
+    },
+    amount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+    collectedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+],
 
-        // Record the customer's acceptance of Pick Me Later terms.
+    // Record the customer's acceptance of Pick Me Later terms.
     termsAccepted: {
       type: Boolean,
       default: false,
