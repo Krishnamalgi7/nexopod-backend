@@ -811,8 +811,7 @@ const createPickMeLaterBooking = async (req, res) => {
       ? `${frontendUrl}/picker/verify?token=${encodeURIComponent(pickerToken)}`
       : null;
 
-    const selfCollectionAccessLink =
-  `${frontendUrl}/picker/verify?bookingReference=${encodeURIComponent(booking.bookingReference)}`;
+    const selfCollectionAccessLink = `${frontendUrl}/picker/verify?bookingReference=${encodeURIComponent(booking.bookingReference)}`;
 
     // Prepare SMS recipients for future provider integration.
     // This does not send any SMS.
@@ -1895,7 +1894,7 @@ const verifyPickMeLaterPickerByStore = async (req, res) => {
     const matchingPickers = [];
 
     for (const booking of customerBookings) {
-      if (booking.pinHash && await bcrypt.compare(pin, booking.pinHash)) {
+      if (booking.pinHash && (await bcrypt.compare(pin, booking.pinHash))) {
         matchingCustomers.push(booking);
       }
     }
@@ -1909,7 +1908,7 @@ const verifyPickMeLaterPickerByStore = async (req, res) => {
         picker &&
         picker.pinAttempts < 5 &&
         booking.pinHash &&
-        await bcrypt.compare(pin, booking.pinHash)
+        (await bcrypt.compare(pin, booking.pinHash))
       ) {
         matchingPickers.push({ booking, picker });
       }
@@ -1992,7 +1991,8 @@ const verifyPickMeLaterPickerByStore = async (req, res) => {
       if (!verifiedBooking) {
         return res.status(409).json({
           success: false,
-          message: "Customer verification could not be completed. Please try again.",
+          message:
+            "Customer verification could not be completed. Please try again.",
         });
       }
 
@@ -2048,7 +2048,8 @@ const verifyPickMeLaterPickerByStore = async (req, res) => {
     if (!verifiedBooking) {
       return res.status(409).json({
         success: false,
-        message: "Picker verification could not be completed. Please try again.",
+        message:
+          "Picker verification could not be completed. Please try again.",
       });
     }
 
@@ -2083,7 +2084,6 @@ const verifyPickMeLaterPickerByStore = async (req, res) => {
     });
   }
 };
-
 
 // Calculate the payable summary for the picker's current selection.
 const getPickMeLaterCollectionSummary = async (req, res) => {
