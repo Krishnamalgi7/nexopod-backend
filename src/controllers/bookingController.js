@@ -2328,56 +2328,6 @@ const collectPickMeLaterItems = async (req, res) => {
       }
     }
 
-    if (
-      completedBooking &&
-      Array.isArray(completedBooking.itemPhotos) &&
-      completedBooking.itemPhotos.length > 0
-    ) {
-      const photoFolderNames = new Set();
-
-      for (const photo of completedBooking.itemPhotos) {
-        const match =
-          typeof photo.path === "string"
-            ? photo.path.match(/^\/uploads\/pickme\/([^/]+)\//)
-            : null;
-
-        if (match) {
-          photoFolderNames.add(match[1]);
-        }
-      }
-
-      let photosRemoved = true;
-
-      for (const folderName of photoFolderNames) {
-        const folderPath = path.resolve(pickMeLaterUploadRoot, folderName);
-
-        if (!folderPath.startsWith(`${pickMeLaterUploadRoot}${path.sep}`)) {
-          photosRemoved = false;
-          continue;
-        }
-
-        try {
-          await fs.rm(folderPath, {
-            recursive: true,
-            force: true,
-          });
-        } catch (cleanupError) {
-          photosRemoved = false;
-          console.error(
-            "[Booking] Failed to delete collected item photos:",
-            cleanupError.message,
-          );
-        }
-      }
-
-      if (photosRemoved) {
-        await Booking.updateOne(
-          { _id: bookingId },
-          { $set: { itemPhotos: [] } },
-        );
-      }
-    }
-
     return res.status(200).json({
       success: true,
       message: "Selected items collected successfully.",
