@@ -62,13 +62,30 @@ const storeSchema = new mongoose.Schema(
       maxlength: 250,
     },
 
-    contactNumber: {
-      type: String,
-      required: true,
-      match: /^[0-9]{10}$/,
+    // GeoJSON location used for nearby-store searches.
+    // Coordinates must be stored as [longitude, latitude].
+    location: {
+      type: {
+        type: String,
+        enum: ["Point"],
+        required: true,
+      },
+      coordinates: {
+        type: [Number],
+        required: true,
+        validate: {
+          validator: (coordinates) =>
+            coordinates.length === 2 &&
+            coordinates[0] >= -180 &&
+            coordinates[0] <= 180 &&
+            coordinates[1] >= -90 &&
+            coordinates[1] <= 90,
+          message: "Invalid store coordinates.",
+        },
+      },
     },
 
-        contactNumber: {
+    contactNumber: {
       type: String,
       required: true,
       match: /^[0-9]{10}$/,
@@ -195,6 +212,9 @@ const storeSchema = new mongoose.Schema(
 storeSchema.index({ isActive: 1, createdAt: -1 });
 storeSchema.index({ name: 1 });
 storeSchema.index({ contactNumber: 1 }, { unique: true });
+
+// Geospatial index for nearby-store searches.
+storeSchema.index({ location: "2dsphere" });
 
 const Store = mongoose.model("Store", storeSchema);
 

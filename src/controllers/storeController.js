@@ -9,7 +9,11 @@ const { compressAndSaveImage } = require("../utils/imageUtils");
 const uploadRoot = path.resolve("uploads/stores");
 const { getIO, disconnectStoreSockets } = require("../config/socket");
 
-const { createSlug, isValidGoogleMapsLink } = require("../utils/storeUtils");
+const {
+  createSlug,
+  isValidGoogleMapsLink,
+  resolveCoordinatesFromGoogleMapsLink,
+} = require("../utils/storeUtils");
 
 // Validate store details.
 const DAYS = [
@@ -23,6 +27,57 @@ const DAYS = [
 ];
 
 const ALLOWED_SERVICES = ["Phone Charging", "Pick Me Later"];
+
+// Validate and convert manually supplied store coordinates.
+const getManualStoreLocation = (latitudeValue, longitudeValue) => {
+  const hasLatitude =
+    latitudeValue !== undefined &&
+    latitudeValue !== null &&
+    String(latitudeValue).trim() !== "";
+
+  const hasLongitude =
+    longitudeValue !== undefined &&
+    longitudeValue !== null &&
+    String(longitudeValue).trim() !== "";
+
+  // Manual coordinates are optional.
+  if (!hasLatitude && !hasLongitude) {
+    return { location: null, error: null };
+  }
+
+  // Both values must be provided together.
+  if (!hasLatitude || !hasLongitude) {
+    return {
+      location: null,
+      error: "Both latitude and longitude are required.",
+    };
+  }
+
+  const latitude = Number(latitudeValue);
+  const longitude = Number(longitudeValue);
+
+  if (
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
+    return {
+      location: null,
+      error: "Please provide valid latitude and longitude values.",
+    };
+  }
+
+  return {
+    location: {
+      type: "Point",
+      coordinates: [longitude, latitude],
+    },
+    error: null,
+  };
+};
 
 const validateStoreDetails = (data, requireAddress = false) => {
   const {
@@ -164,6 +219,54 @@ const isContactNumberAlreadyAssigned = async (
   return await Store.exists(query);
 };
 
+// RESOLVE STORE COORDINATES FROM GOOGLE MAPS LINK
+const resolveStoreCoordinates = async (req, res) => {
+  try {
+    const { addressLink } = req.body;
+
+    if (typeof addressLink !== "string" || !addressLink.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a Google Maps link.",
+      });
+    }
+
+    if (!isValidGoogleMapsLink(addressLink.trim())) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid Google Maps link.",
+      });
+    }
+
+    const location = await resolveCoordinatesFromGoogleMapsLink(
+      addressLink.trim(),
+    );
+
+    if (!location) {
+      return res.status(422).json({
+        success: false,
+        message: "Unable to extract coordinates from this Google Maps link.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Store coordinates resolved successfully.",
+      data: {
+        latitude: location.coordinates[1],
+        longitude: location.coordinates[0],
+      },
+    });
+  } catch (error) {
+    console.error("[StoreLocation] Coordinate resolution error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to resolve store coordinates.",
+    });
+  }
+};
+
 // CREATE STORE
 const createStore = async (req, res) => {
   let storeFolder;
@@ -187,6 +290,25 @@ const createStore = async (req, res) => {
     }
 
     const { name, address, addressLink, contactNumber, timings } = req.body;
+
+    // Resolve the Google Maps link and extract the store's coordinates.
+    // Prefer manually selected coordinates when provided.
+    const manualLocation = getManualStoreLocation(
+      req.body.latitude,
+      req.body.longitude,
+    );
+
+    if (manualLocation.error) {
+      return res.status(400).json({
+        success: false,
+        message: manualLocation.error,
+      });
+    }
+
+    // Otherwise, resolve coordinates from the Google Maps link.
+    const location =
+      manualLocation.location ||
+      (await resolveCoordinatesFromGoogleMapsLink(addressLink.trim()));
 
     const phoneAlreadyAssigned =
       await isContactNumberAlreadyAssigned(contactNumber);
@@ -274,6 +396,7 @@ const createStore = async (req, res) => {
     const store = await Store.create({
       name: name.trim(),
       addressLink: addressLink.trim(),
+      ...(location ? { location } : {}),
       address: address.trim(),
       contactNumber: contactNumber.trim(),
       storeCode,
@@ -718,10 +841,38 @@ const updateStoreDetails = async (req, res) => {
 
     // 13. Update basic store details.
     existingStore.name = name.trim();
+
     if (typeof address === "string") {
-  existingStore.address = address.trim();
-}
-    existingStore.addressLink = addressLink.trim();
+      existingStore.address = address.trim();
+    }
+
+    // Recalculate location whenever the Google Maps link changes.
+    const updatedAddressLink = addressLink.trim();
+
+    const manualLocation = getManualStoreLocation(
+      req.body.latitude,
+      req.body.longitude,
+    );
+
+    if (manualLocation.error) {
+      return res.status(400).json({
+        success: false,
+        message: manualLocation.error,
+      });
+    }
+
+    const location =
+      manualLocation.location ||
+      (await resolveCoordinatesFromGoogleMapsLink(updatedAddressLink));
+
+    if (location) {
+      existingStore.location = location;
+    } else if (updatedAddressLink !== existingStore.addressLink) {
+      existingStore.location = undefined;
+    }
+
+    existingStore.addressLink = updatedAddressLink;
+
     existingStore.contactNumber = contactNumber.trim();
     existingStore.timings = timings?.trim() || "See weekly schedule";
     existingStore.services = services;
@@ -883,4 +1034,5 @@ module.exports = {
   getStoreStats,
   updateStoreStatus,
   updateStoreDetails,
+  resolveStoreCoordinates,
 };

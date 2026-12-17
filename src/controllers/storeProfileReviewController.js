@@ -449,6 +449,7 @@ const approveStoreProfileRequest = async (req, res) => {
       name: store.name,
       address: store.address,
       addressLink: store.addressLink,
+        location: store.location?.toObject?.() || store.location,
       contactNumber: store.contactNumber,
       timings: store.timings,
       isActive: store.isActive,

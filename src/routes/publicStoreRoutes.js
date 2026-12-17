@@ -3,6 +3,7 @@ const express = require("express");
 
 const {
     getPublicStores,
+    getNearbyStores,
     getPublicStoreById,
     getPublicStoreByCode,
 } = require("../controllers/publicStoreController");
@@ -16,6 +17,9 @@ const router = express.Router();
 
 // Get active stores for the Customer app.
 router.get("/", getPublicStores);
+
+// Find active stores near the customer's current location.
+router.get("/nearby", getNearbyStores);
 
 // Get public Store details using its QR code.
 router.get("/qr/:storeCode", getPublicStoreByCode);

@@ -8,7 +8,10 @@ const StoreProfileChangeRequest = require("../models/StoreProfileChangeRequest")
 const StoreProfileNotification = require("../models/StoreProfileNotification");
 
 const { compressAndSaveImage } = require("../utils/imageUtils");
-const { isValidGoogleMapsLink } = require("../utils/storeUtils");
+const {
+  isValidGoogleMapsLink,
+  resolveCoordinatesFromGoogleMapsLink,
+} = require("../utils/storeUtils");
 const { getIO, disconnectStoreSockets } = require("../config/socket");
 
 const pendingRoot = path.resolve("private-uploads/pending-store-profile");
@@ -171,15 +174,13 @@ const submitStoreProfileChange = async (req, res) => {
 
     const name = typeof body.name === "string" ? body.name.trim() : store.name;
 
-const address =
-  typeof body.address === "string"
-    ? body.address.trim()
-    : store.address;
+    const address =
+      typeof body.address === "string" ? body.address.trim() : store.address;
 
-const addressLink =
-  typeof body.addressLink === "string"
-    ? body.addressLink.trim()
-    : store.addressLink;
+    const addressLink =
+      typeof body.addressLink === "string"
+        ? body.addressLink.trim()
+        : store.addressLink;
 
     const contactNumber =
       typeof body.contactNumber === "string"
@@ -204,12 +205,32 @@ const addressLink =
       });
     }
 
-    if (typeof address !== "string" || address.length < 5 || address.length > 300) {
-  return res.status(400).json({
-    success: false,
-    message: "Store address must contain between 5 and 300 characters.",
-  });
-}
+    // Resolve the proposed Google Maps link when it changes.
+    let proposedLocation = store.location;
+
+    if (addressLink !== store.addressLink) {
+      proposedLocation =
+        await resolveCoordinatesFromGoogleMapsLink(addressLink);
+
+      if (!proposedLocation) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Unable to retrieve coordinates from this Google Maps link. Please use a direct location link.",
+        });
+      }
+    }
+
+    if (
+      typeof address !== "string" ||
+      address.length < 5 ||
+      address.length > 300
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Store address must contain between 5 and 300 characters.",
+      });
+    }
 
     if (!/^[0-9]{10}$/.test(contactNumber)) {
       return res.status(400).json({
@@ -382,6 +403,7 @@ const addressLink =
       name,
       address,
       addressLink,
+      location: proposedLocation,
       contactNumber,
       timings,
       services,
@@ -495,11 +517,13 @@ const addressLink =
 const getMyStoreProfileChangeRequest = async (req, res) => {
   try {
     const request = await StoreProfileChangeRequest.findOne({
-  storeId: req.store._id,
-})
-  .select("status rejectionReason createdAt reviewedAt proposedProfile.isActive")
-  .sort({ createdAt: -1 })
-  .lean();
+      storeId: req.store._id,
+    })
+      .select(
+        "status rejectionReason createdAt reviewedAt proposedProfile.isActive",
+      )
+      .sort({ createdAt: -1 })
+      .lean();
 
     return res.status(200).json({
       success: true,

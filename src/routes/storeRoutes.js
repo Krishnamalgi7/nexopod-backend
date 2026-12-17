@@ -6,6 +6,7 @@ const {
   getStoreStats,
   updateStoreStatus,
   updateStoreDetails,
+  resolveStoreCoordinates,
 } = require("../controllers/storeController");
 
 const {
@@ -26,6 +27,13 @@ const superAdminVerify = require("../middleware/authMiddleware");
 const uploadStoreImages = require("../middleware/uploadStoreImages");
 
 const router = express.Router();
+
+// Resolve coordinates from a Google Maps link (Super Admin only)
+router.post(
+  "/resolve-coordinates",
+  superAdminVerify,
+  resolveStoreCoordinates,
+);
 
 // Dashboard statistics
 router.get("/get-store-stats", superAdminVerify, getStoreStats);
@@ -93,8 +101,6 @@ router.patch(
   superAdminVerify,
   rejectStoreProfileRequest,
 );
-
-
 
 // Get persistent store-profile notifications for Super Admin.
 router.get(
