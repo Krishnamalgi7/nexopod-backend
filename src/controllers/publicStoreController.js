@@ -106,6 +106,98 @@ const getPublicStores = async (req, res) => {
   }
 };
 
+const getRoadDistances = async (latitude, longitude, stores) => {
+  const apiKey = process.env.OLA_MAPS_API_KEY;
+
+  // Keep the nearby-store response working if the key is missing.
+  if (!apiKey) {
+    console.warn("[NearbyStores] OLA_MAPS_API_KEY is missing.");
+
+    return stores.map((store) => ({
+      ...store,
+      straightLineDistanceInMeters: store.distanceInMeters,
+      roadDistanceInMeters: null,
+      roadDurationInSeconds: null,
+    }));
+  }
+
+  const results = new Map();
+
+  // Distance Matrix Basic supports a maximum of 50 pairs.
+  const batchSize = 50;
+
+  for (let i = 0; i < stores.length; i += batchSize) {
+    const batch = stores.slice(i, i + batchSize);
+
+    const origin = `${latitude},${longitude}`;
+
+    const destinations = batch
+      .map((store) => {
+        const [storeLongitude, storeLatitude] =
+          store.location.coordinates;
+
+        return `${storeLatitude},${storeLongitude}`;
+      })
+      .join("|");
+
+    try {
+      const url = new URL(
+        "https://api.olamaps.io/routing/v1/distanceMatrix/basic"
+      );
+
+      url.searchParams.set("origins", origin);
+      url.searchParams.set("destinations", destinations);
+      url.searchParams.set("api_key", apiKey);
+
+      const response = await fetch(url.toString());
+
+      if (!response.ok) {
+        throw new Error(
+          `Ola Maps returned HTTP ${response.status}`
+        );
+      }
+
+      const data = await response.json();
+
+      const elements = data.rows?.[0]?.elements || [];
+
+      batch.forEach((store, index) => {
+        const element = elements[index];
+
+        if (
+          element?.status === "OK" &&
+          Number.isFinite(element.distance) &&
+          Number.isFinite(element.duration)
+        ) {
+          results.set(store._id.toString(), {
+            roadDistanceInMeters: element.distance,
+            roadDurationInSeconds: element.duration,
+          });
+        }
+      });
+    } catch (error) {
+      console.error(
+        "[NearbyStores] Road distance calculation failed:",
+        error.message
+      );
+    }
+  }
+
+  return stores.map((store) => {
+    const roadDistance = results.get(store._id.toString());
+
+    return {
+      ...store,
+      straightLineDistanceInMeters: store.distanceInMeters,
+      roadDistanceInMeters:
+        roadDistance?.roadDistanceInMeters ?? null,
+      roadDurationInSeconds:
+        roadDistance?.roadDurationInSeconds ?? null,
+    };
+  });
+};
+
+
 // Get active stores near the customer's current location.
 const getNearbyStores = async (req, res) => {
   try {
@@ -184,12 +276,18 @@ const getNearbyStores = async (req, res) => {
       },
     ]);
 
-    return res.status(200).json({
-      success: true,
-      count: stores.length,
-      radiusKm,
-      data: stores,
-    });
+    const storesWithRoadDistances = await getRoadDistances(
+  latitude,
+  longitude,
+  stores
+);
+
+return res.status(200).json({
+  success: true,
+  count: storesWithRoadDistances.length,
+  radiusKm,
+  data: storesWithRoadDistances,
+});
   } catch (error) {
     console.error("[NearbyStores] Nearby store search failed:", error.message);
 
@@ -294,4 +392,5 @@ module.exports = {
   getPublicStoreById,
   getPublicStoreByCode,
   getNearbyStores,
+  getRoadDistances,
 };
