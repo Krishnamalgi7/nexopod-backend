@@ -813,11 +813,11 @@ const createPickMeLaterBooking = async (req, res) => {
 
     const selfCollectionAccessLink = `${frontendUrl}/picker/verify?bookingReference=${encodeURIComponent(booking.bookingReference)}`;
 
-    // Prepare SMS recipients for future provider integration.
-    // This does not send any SMS.
+    // SMS recipients for future provider integration.
     const smsRecipients = getPickMeLaterSmsRecipients(booking, {
       pickerAccessLink,
       selfCollectionAccessLink,
+      pickupPin: customerPickupPin,
     });
 
     if (smsRecipients.length > 0) {

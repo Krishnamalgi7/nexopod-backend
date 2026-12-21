@@ -1,7 +1,10 @@
-
 const getPickMeLaterSmsRecipients = (
   booking,
-  { pickerAccessLink = null, selfCollectionAccessLink = null } = {},
+  {
+    pickerAccessLink = null,
+    selfCollectionAccessLink = null,
+    pickupPin = null,
+  } = {},
 ) => {
   if (process.env.PICK_ME_LATER_SMS_ENABLED !== "true") {
     return [];
@@ -24,6 +27,7 @@ const getPickMeLaterSmsRecipients = (
       phone: booking.customerPhone,
       bookingReference: booking.bookingReference,
       accessLink: selfCollectionAccessLink,
+      pickupPin,
     });
   }
 
@@ -41,6 +45,7 @@ const getPickMeLaterSmsRecipients = (
           phone: picker.pickerPhone,
           bookingReference: booking.bookingReference,
           accessLink: pickerAccessLink,
+          pickupPin,
         })),
     );
   }
