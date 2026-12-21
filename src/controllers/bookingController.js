@@ -473,15 +473,14 @@ const createPickMeLaterBooking = async (req, res) => {
 
     const estimatedPayableAmount = normalizedItems.length * 15;
 
-    // Require 1 to 3 photos for every Pick Me Later booking.
+    // Require exactly one photo for every Pick Me Later item.
     if (
       !Array.isArray(req.files) ||
-      req.files.length < 1 ||
-      req.files.length > 3
+      req.files.length !== normalizedItems.length
     ) {
       return res.status(400).json({
         success: false,
-        message: "Please upload at least 1 and at most 3 item photos.",
+        message: "Please upload exactly one photo for each item.",
       });
     }
 
@@ -742,16 +741,23 @@ const createPickMeLaterBooking = async (req, res) => {
 
     const itemPhotos = [];
 
-    for (const file of req.files) {
+    for (let index = 0; index < req.files.length; index++) {
+      const file = req.files[index];
       const filename = `${randomUUID()}.webp`;
       const destination = path.join(photoFolderPath, filename);
 
       await compressAndSaveImage(file, destination);
 
-      itemPhotos.push({
+      const photo = {
         path: `/uploads/pickme/${photoFolderName}/${filename}`,
         filename,
-      });
+      };
+
+      // Attach this photo to its corresponding item.
+      normalizedItems[index].photo = photo;
+
+      // Keep the legacy booking-level photo list for compatibility.
+      itemPhotos.push(photo);
     }
 
     const booking = await Booking.create({
@@ -1013,10 +1019,19 @@ const getShopOwnerBookings = async (req, res) => {
     const bookings = fetchedBookings.slice(0, limit);
 
     const bookingsWithActions = bookings.map((booking) => {
+      const remainingItems =
+        booking.service === "Pick Me Later"
+          ? (booking.items || []).filter(
+              (item) => item.collectionStatus === "available",
+            ).length
+          : null;
+
       return {
         ...booking,
         customerName:
           booking.customerName || booking.customerId?.name || "Customer",
+        remainingItems,
+        remainingAmount: remainingItems === null ? null : remainingItems * 15,
       };
     });
 
@@ -2132,6 +2147,8 @@ const getPickMeLaterCollectionSummary = async (req, res) => {
         itemCount,
         pricePerBox: 15,
         amount,
+        items: booking.items,
+        bookingStatus: booking.status,
       },
     });
   } catch (error) {

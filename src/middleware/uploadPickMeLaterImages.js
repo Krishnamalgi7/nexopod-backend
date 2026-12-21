@@ -4,7 +4,7 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
     fileSize: 5 * 1024 * 1024,
-    files: 3,
+    files: 20,
   },
   fileFilter: (req, file, cb) => {
     const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
@@ -70,7 +70,7 @@ const validateImageFiles = (req, res, next) => {
 };
 
 const uploadPickMeLaterImages = (req, res, next) => {
-  upload.array("itemPhotos", 3)(req, res, (error) => {
+  upload.array("itemPhotos", 20)(req, res, (error) => {
     if (error) {
       return res.status(400).json({
         success: false,

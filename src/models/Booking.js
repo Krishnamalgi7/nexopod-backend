@@ -61,26 +61,26 @@ const bookingSchema = new mongoose.Schema(
     },
 
     pinUsedAt: {
-  type: Date,
-  default: null,
-},
+      type: Date,
+      default: null,
+    },
 
-// Independent verification session for customer self-collection.
-customerVerifiedAt: {
-  type: Date,
-  default: null,
-},
+    // Independent verification session for customer self-collection.
+    customerVerifiedAt: {
+      type: Date,
+      default: null,
+    },
 
-customerSessionTokenHash: {
-  type: String,
-  default: null,
-  select: false,
-},
+    customerSessionTokenHash: {
+      type: String,
+      default: null,
+      select: false,
+    },
 
-customerSessionTokenExpiresAt: {
-  type: Date,
-  default: null,
-},
+    customerSessionTokenExpiresAt: {
+      type: Date,
+      default: null,
+    },
 
     // Store the selected service.
     service: {
@@ -135,7 +135,7 @@ customerSessionTokenExpiresAt: {
       default: null,
     },
 
-    // Multiple items stored and tracked individually for Pick Me Later.
+       // Multiple items stored and tracked individually for Pick Me Later.
     items: [
       {
         name: {
@@ -145,20 +145,35 @@ customerSessionTokenExpiresAt: {
           minlength: 2,
           maxlength: 100,
         },
+
+        // Individual photo belonging to this specific item.
+        photo: {
+          path: {
+            type: String,
+            default: null,
+          },
+          filename: {
+            type: String,
+            default: null,
+          },
+        },
+
         collectionStatus: {
           type: String,
           enum: ["available", "collected"],
           default: "available",
         },
-        collectedByPickerSerialNumber: {
-  type: Number,
-  default: null,
-},
 
-collectedByCustomerPhone: {
-  type: String,
-  default: null,
-},
+        collectedByPickerSerialNumber: {
+          type: Number,
+          default: null,
+        },
+
+        collectedByCustomerPhone: {
+          type: String,
+          default: null,
+        },
+
         collectedAt: {
           type: Date,
           default: null,
@@ -256,44 +271,44 @@ collectedByCustomerPhone: {
 
     // Record each partial or complete item collection.
     collections: [
-  {
-    collectorType: {
-      type: String,
-      enum: ["picker", "customer"],
-      required: true,
-    },
-    pickerSerialNumber: {
-      type: Number,
-      min: 1,
-      default: null,
-    },
-    customerPhone: {
-      type: String,
-      match: /^[0-9]{10}$/,
-      default: null,
-    },
-    itemIds: [
       {
-        type: mongoose.Schema.Types.ObjectId,
-        required: true,
+        collectorType: {
+          type: String,
+          enum: ["picker", "customer"],
+          required: true,
+        },
+        pickerSerialNumber: {
+          type: Number,
+          min: 1,
+          default: null,
+        },
+        customerPhone: {
+          type: String,
+          match: /^[0-9]{10}$/,
+          default: null,
+        },
+        itemIds: [
+          {
+            type: mongoose.Schema.Types.ObjectId,
+            required: true,
+          },
+        ],
+        itemCount: {
+          type: Number,
+          required: true,
+          min: 1,
+        },
+        amount: {
+          type: Number,
+          required: true,
+          min: 0,
+        },
+        collectedAt: {
+          type: Date,
+          default: Date.now,
+        },
       },
     ],
-    itemCount: {
-      type: Number,
-      required: true,
-      min: 1,
-    },
-    amount: {
-      type: Number,
-      required: true,
-      min: 0,
-    },
-    collectedAt: {
-      type: Date,
-      default: Date.now,
-    },
-  },
-],
 
     // Record the customer's acceptance of Pick Me Later terms.
     termsAccepted: {

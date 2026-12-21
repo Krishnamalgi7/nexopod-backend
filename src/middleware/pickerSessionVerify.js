@@ -35,7 +35,7 @@ const pickerSessionVerify = async (req, res, next) => {
     const booking = await Booking.findOne({
       _id: bookingId,
       service: "Pick Me Later",
-      status: "confirmed",
+      status: { $in: ["confirmed", "completed"] },
       $or: [
         {
           pickers: {
