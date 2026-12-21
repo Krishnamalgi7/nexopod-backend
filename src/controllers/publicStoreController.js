@@ -271,17 +271,18 @@ const getNearbyStores = async (req, res) => {
       },
     ]);
 
-    const storesWithRoadDistances = await getRoadDistances(
-      latitude,
-      longitude,
-      stores,
-    );
+    const storesWithDistances = stores.map((store) => ({
+      ...store,
+      straightLineDistanceInMeters: store.distanceInMeters,
+      roadDistanceInMeters: null,
+      roadDurationInSeconds: null,
+    }));
 
     return res.status(200).json({
       success: true,
-      count: storesWithRoadDistances.length,
+      count: storesWithDistances.length,
       radiusKm,
-      data: storesWithRoadDistances,
+      data: storesWithDistances,
     });
   } catch (error) {
     console.error("[NearbyStores] Nearby store search failed:", error.message);
@@ -289,6 +290,70 @@ const getNearbyStores = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Unable to find nearby stores. Please try again.",
+    });
+  }
+};
+
+// Calculate road distances for already-fetched nearby stores.
+const getNearbyStoreRoadDistances = async (req, res) => {
+  try {
+    const { latitude, longitude, storeIds } = req.body;
+
+    const lat = Number(latitude);
+    const lng = Number(longitude);
+
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid latitude and longitude are required.",
+      });
+    }
+
+    if (
+      !Array.isArray(storeIds) ||
+      storeIds.length === 0 ||
+      storeIds.length > 100 ||
+      !storeIds.every((id) => mongoose.Types.ObjectId.isValid(id))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid store IDs are required.",
+      });
+    }
+
+    const stores = await Store.find({
+      _id: { $in: storeIds },
+      $or: [{ isActive: true }, { isActive: { $exists: false } }],
+    })
+      .select("_id location")
+      .lean();
+
+    const results = await getRoadDistances(lat, lng, stores);
+
+    return res.status(200).json({
+      success: true,
+      data: results.map((store) => ({
+        _id: store._id,
+        roadDistanceInMeters: store.roadDistanceInMeters,
+        roadDurationInSeconds: store.roadDurationInSeconds,
+      })),
+    });
+  } catch (error) {
+    console.error(
+      "[NearbyStores] Road distance endpoint failed:",
+      error.message,
+    );
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to calculate road distances.",
     });
   }
 };
@@ -388,4 +453,5 @@ module.exports = {
   getPublicStoreByCode,
   getNearbyStores,
   getRoadDistances,
+  getNearbyStoreRoadDistances,
 };
