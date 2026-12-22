@@ -1,17 +1,16 @@
-
 const express = require("express");
 
 const {
-    getPublicStores,
-    getNearbyStores,
-    getPublicStoreById,
-    getPublicStoreByCode,
-    getNearbyStoreRoadDistances,
+  getPublicStores,
+  getNearbyStores,
+  getPublicStoreById,
+  getPublicStoreByCode,
+  getNearbyStoreRoadDistances,
 } = require("../controllers/publicStoreController");
 
 const {
-    getPhoneChargingAvailability,
-    getPickMeLaterAvailability,
+  getPhoneChargingAvailability,
+  getPickMeLaterAvailability,
 } = require("../controllers/bookingController");
 
 const router = express.Router();
@@ -32,13 +31,10 @@ router.get("/:storeId", getPublicStoreById);
 
 // Get booked Phone Charging times for a selected date.
 router.get(
-    "/:storeId/phone-charging/availability",
-    getPhoneChargingAvailability
+  "/:storeId/phone-charging/availability",
+  getPhoneChargingAvailability,
 );
 
 // Get booked Pick Me Later times for a selected date.
-router.get(
-    "/:storeId/pick-me-later/availability",
-    getPickMeLaterAvailability
-);
+router.get("/:storeId/pick-me-later/availability", getPickMeLaterAvailability);
 module.exports = router;

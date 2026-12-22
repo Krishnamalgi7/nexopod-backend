@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const notificationSchema = new mongoose.Schema(
@@ -47,7 +46,7 @@ const notificationSchema = new mongoose.Schema(
   {
     timestamps: true,
     collection: "Notifications",
-  }
+  },
 );
 
 notificationSchema.index({ storeId: 1, createdAt: -1 });

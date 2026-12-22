@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const storeProfileChangeRequestSchema = new mongoose.Schema(
@@ -6,7 +5,7 @@ const storeProfileChangeRequestSchema = new mongoose.Schema(
     storeId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Store",
-      required: true, 
+      required: true,
     },
 
     // Complete proposed Store profile.

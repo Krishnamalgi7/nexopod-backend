@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 const StoreProfileNotification = require("../models/StoreProfileNotification");
 
@@ -34,10 +33,7 @@ const getSuperAdminStoreProfileNotifications = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error(
-      "[Super Admin Notifications] Fetch failed:",
-      error.message,
-    );
+    console.error("[Super Admin Notifications] Fetch failed:", error.message);
 
     return res.status(500).json({
       success: false,
@@ -58,22 +54,21 @@ const markSuperAdminStoreProfileNotificationRead = async (req, res) => {
       });
     }
 
-    const notification =
-      await StoreProfileNotification.findOneAndUpdate(
-        {
-          _id: notificationId,
-          recipientRole: "superAdmin",
+    const notification = await StoreProfileNotification.findOneAndUpdate(
+      {
+        _id: notificationId,
+        recipientRole: "superAdmin",
+      },
+      {
+        $set: {
+          isRead: true,
+          readAt: new Date(),
         },
-        {
-          $set: {
-            isRead: true,
-            readAt: new Date(),
-          },
-        },
-        {
-          new: true,
-        },
-      ).populate("storeId", "name contactNumber image");
+      },
+      {
+        new: true,
+      },
+    ).populate("storeId", "name contactNumber image");
 
     if (!notification) {
       return res.status(404).json({

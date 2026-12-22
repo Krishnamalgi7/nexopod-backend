@@ -33,10 +33,7 @@ const completeExpiredBookings = async () => {
       );
     }
   } catch (error) {
-    console.error(
-      "[Booking] Automatic completion failed:",
-      error.message,
-    );
+    console.error("[Booking] Automatic completion failed:", error.message);
   } finally {
     isRunning = false;
   }

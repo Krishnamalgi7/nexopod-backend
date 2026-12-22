@@ -1,4 +1,3 @@
-
 const express = require("express");
 const cors = require("cors");
 const path = require("path");
@@ -15,9 +14,9 @@ const app = express();
 
 // CORS configuration
 app.use(
-    cors({
-        origin: process.env.CLIENT_URL || "http://localhost:3000",
-    })
+  cors({
+    origin: process.env.CLIENT_URL || "http://localhost:3000",
+  }),
 );
 
 // Parse incoming JSON requests
@@ -30,10 +29,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/stores", storeRoutes);
 
 // Serve uploaded store images
-app.use(
-    "/uploads",
-    express.static(path.resolve("uploads"))
-);
+app.use("/uploads", express.static(path.resolve("uploads")));
 
 app.use("/api/shop-owners", shopOwnerAuthRoutes);
 
@@ -47,34 +43,32 @@ app.use("/api/bookings", bookingRoutes);
 
 // Health check API
 app.get("/", (req, res) => {
-    res.status(200).json({
-        success: true,
-        message: "nexopod API is running",
-    });
+  res.status(200).json({
+    success: true,
+    message: "nexopod API is running",
+  });
 });
 
 // Handle requests to unknown routes.
 app.use((req, res) => {
-    res.status(404).json({
-        success: false,
-        message: "API route not found.",
-    });
+  res.status(404).json({
+    success: false,
+    message: "API route not found.",
+  });
 });
 
 // Handle unexpected application errors.
 app.use((err, req, res, next) => {
-    console.error("[Server] Request error:", err.message);
+  console.error("[Server] Request error:", err.message);
 
-    if (res.headersSent) {
-        return next(err);
-    }
+  if (res.headersSent) {
+    return next(err);
+  }
 
-    return res.status(err.status || 500).json({
-        success: false,
-        message: err.status === 400
-            ? "Invalid request."
-            : "Internal server error.",
-    });
+  return res.status(err.status || 500).json({
+    success: false,
+    message: err.status === 400 ? "Invalid request." : "Internal server error.",
+  });
 });
 
 module.exports = app;

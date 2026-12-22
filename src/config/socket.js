@@ -1,4 +1,3 @@
-
 const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
@@ -50,7 +49,7 @@ const initializeSocket = (httpServer) => {
         return next();
       }
 
-            // Customer authentication.
+      // Customer authentication.
       if (decoded.role === "customer") {
         if (
           !mongoose.Types.ObjectId.isValid(decoded.customerId) ||
@@ -82,7 +81,9 @@ const initializeSocket = (httpServer) => {
         return next(new Error("Invalid authentication token."));
       }
 
-      const superAdmin = await SuperAdmin.findById(decoded.userId).select("_id");
+      const superAdmin = await SuperAdmin.findById(decoded.userId).select(
+        "_id",
+      );
 
       if (!superAdmin) {
         return next(new Error("Super Admin account not found."));
@@ -108,7 +109,7 @@ const initializeSocket = (httpServer) => {
         return;
       }
 
-            // Customer joins their own notification room.
+      // Customer joins their own notification room.
       if (socket.data.role === "customer") {
         socket.join(`customer:${socket.data.customerId}`);
 
@@ -136,10 +137,7 @@ const initializeSocket = (httpServer) => {
         console.log("[Socket] Shop Owner connected to store room.");
       }
     } catch (error) {
-      console.error(
-        "[Socket] Connection authorization failed:",
-        error.message,
-      );
+      console.error("[Socket] Connection authorization failed:", error.message);
 
       socket.disconnect(true);
     }

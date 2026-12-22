@@ -1,10 +1,9 @@
-
 const express = require("express");
 
 const {
-    registerSuperAdmin,
-    loginSuperAdmin,
-    getRegistrationStatus
+  registerSuperAdmin,
+  loginSuperAdmin,
+  getRegistrationStatus,
 } = require("../controllers/authController");
 
 const { adminLoginLimiter } = require("../middleware/otpRateLimit");

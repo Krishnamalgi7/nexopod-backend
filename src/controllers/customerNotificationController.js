@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 const CustomerNotification = require("../models/CustomerNotification");
 
@@ -122,7 +121,10 @@ const markAllCustomerNotificationsRead = async (req, res) => {
       message: "All notifications marked as read.",
     });
   } catch (error) {
-    console.error("[Customer Notifications] Mark all read failed:", error.message);
+    console.error(
+      "[Customer Notifications] Mark all read failed:",
+      error.message,
+    );
 
     return res.status(500).json({
       success: false,

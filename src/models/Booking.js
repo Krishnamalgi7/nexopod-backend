@@ -135,7 +135,7 @@ const bookingSchema = new mongoose.Schema(
       default: null,
     },
 
-       // Multiple items stored and tracked individually for Pick Me Later.
+    // Multiple items stored and tracked individually for Pick Me Later.
     items: [
       {
         name: {

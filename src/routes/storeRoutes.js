@@ -29,11 +29,7 @@ const uploadStoreImages = require("../middleware/uploadStoreImages");
 const router = express.Router();
 
 // Resolve coordinates from a Google Maps link (Super Admin only)
-router.post(
-  "/resolve-coordinates",
-  superAdminVerify,
-  resolveStoreCoordinates,
-);
+router.post("/resolve-coordinates", superAdminVerify, resolveStoreCoordinates);
 
 // Dashboard statistics
 router.get("/get-store-stats", superAdminVerify, getStoreStats);

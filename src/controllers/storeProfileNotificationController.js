@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const StoreProfileNotification = require("../models/StoreProfileNotification");
@@ -39,10 +38,7 @@ const getStoreProfileNotifications = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error(
-      "[Store Profile Notifications] Fetch failed:",
-      error.message,
-    );
+    console.error("[Store Profile Notifications] Fetch failed:", error.message);
 
     return res.status(500).json({
       success: false,
@@ -63,23 +59,22 @@ const markStoreProfileNotificationRead = async (req, res) => {
       });
     }
 
-    const notification =
-      await StoreProfileNotification.findOneAndUpdate(
-        {
-          _id: notificationId,
-          storeId: req.store._id,
-          recipientRole: "shopOwner",
+    const notification = await StoreProfileNotification.findOneAndUpdate(
+      {
+        _id: notificationId,
+        storeId: req.store._id,
+        recipientRole: "shopOwner",
+      },
+      {
+        $set: {
+          isRead: true,
+          readAt: new Date(),
         },
-        {
-          $set: {
-            isRead: true,
-            readAt: new Date(),
-          },
-        },
-        {
-          new: true,
-        },
-      );
+      },
+      {
+        new: true,
+      },
+    );
 
     if (!notification) {
       return res.status(404).json({

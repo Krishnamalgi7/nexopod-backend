@@ -8,32 +8,32 @@ const getPublicStores = async (req, res) => {
       typeof req.query.search === "string" ? req.query.search.trim() : "";
 
     const service = req.query.service || "all";
-const page = Number(req.query.page || 1);
-const limit = Number(req.query.limit || 10);
+    const page = Number(req.query.page || 1);
+    const limit = Number(req.query.limit || 10);
 
-const latitude =
-  req.query.latitude !== undefined ? Number(req.query.latitude) : null;
+    const latitude =
+      req.query.latitude !== undefined ? Number(req.query.latitude) : null;
 
-const longitude =
-  req.query.longitude !== undefined ? Number(req.query.longitude) : null;
+    const longitude =
+      req.query.longitude !== undefined ? Number(req.query.longitude) : null;
 
-const hasCoordinates = latitude !== null && longitude !== null;
+    const hasCoordinates = latitude !== null && longitude !== null;
 
-if (
-  (latitude !== null && !Number.isFinite(latitude)) ||
-  (longitude !== null && !Number.isFinite(longitude)) ||
-  (hasCoordinates &&
-    (latitude < -90 ||
-      latitude > 90 ||
-      longitude < -180 ||
-      longitude > 180)) ||
-  ((latitude === null) !== (longitude === null))
-) {
-  return res.status(400).json({
-    success: false,
-    message: "Valid latitude and longitude are required.",
-  });
-}
+    if (
+      (latitude !== null && !Number.isFinite(latitude)) ||
+      (longitude !== null && !Number.isFinite(longitude)) ||
+      (hasCoordinates &&
+        (latitude < -90 ||
+          latitude > 90 ||
+          longitude < -180 ||
+          longitude > 180)) ||
+      (latitude === null) !== (longitude === null)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid latitude and longitude are required.",
+      });
+    }
 
     // 2. Validate the search and filter parameters.
     if (search.length > 100) {
@@ -92,66 +92,66 @@ if (
     const skip = (page - 1) * limit;
 
     // 6. Fetch stores and sort by straight-line distance when coordinates exist.
-let totalStores = 0;
-let stores = [];
+    let totalStores = 0;
+    let stores = [];
 
-if (hasCoordinates) {
-  const [result] = await Store.aggregate([
-    {
-      $geoNear: {
-        near: {
-          type: "Point",
-          coordinates: [longitude, latitude],
-        },
-        key: "location",
-        distanceField: "distanceInMeters",
-        spherical: true,
-        query,
-      },
-    },
-    {
-      $facet: {
-        metadata: [{ $count: "totalStores" }],
-        data: [
-          { $skip: skip },
-          { $limit: limit },
-          {
-            $project: {
-              name: 1,
-              address: 1,
-              addressLink: 1,
-              location: 1,
-              timings: 1,
-              services: 1,
-              weeklyTimings: 1,
-              image: 1,
-              images: 1,
-              createdAt: 1,
-              distanceInMeters: 1,
-              straightLineDistanceInMeters: "$distanceInMeters",
+    if (hasCoordinates) {
+      const [result] = await Store.aggregate([
+        {
+          $geoNear: {
+            near: {
+              type: "Point",
+              coordinates: [longitude, latitude],
             },
+            key: "location",
+            distanceField: "distanceInMeters",
+            spherical: true,
+            query,
           },
-        ],
-      },
-    },
-  ]);
+        },
+        {
+          $facet: {
+            metadata: [{ $count: "totalStores" }],
+            data: [
+              { $skip: skip },
+              { $limit: limit },
+              {
+                $project: {
+                  name: 1,
+                  address: 1,
+                  addressLink: 1,
+                  location: 1,
+                  timings: 1,
+                  services: 1,
+                  weeklyTimings: 1,
+                  image: 1,
+                  images: 1,
+                  createdAt: 1,
+                  distanceInMeters: 1,
+                  straightLineDistanceInMeters: "$distanceInMeters",
+                },
+              },
+            ],
+          },
+        },
+      ]);
 
-  totalStores = result?.metadata?.[0]?.totalStores || 0;
-  stores = result?.data || [];
-} else {
-  [totalStores, stores] = await Promise.all([
-    Store.countDocuments(query),
+      totalStores = result?.metadata?.[0]?.totalStores || 0;
+      stores = result?.data || [];
+    } else {
+      [totalStores, stores] = await Promise.all([
+        Store.countDocuments(query),
 
-    Store.find(query)
-      .select(
-        "name address addressLink location timings services weeklyTimings image images createdAt",
-      )
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-  ]);
-}
+        Store.find(query)
+          .select(
+            "name address addressLink location timings services weeklyTimings image images createdAt",
+          )
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+      ]);
+    }
 
     const totalPages = Math.max(1, Math.ceil(totalStores / limit));
 
@@ -267,149 +267,138 @@ const getRoadDistances = async (latitude, longitude, stores) => {
 
 // Get active stores near the customer's current location.
 const getNearbyStores = async (req, res) => {
-    try {
-        const latitude = Number(req.query.latitude);
-        const longitude = Number(req.query.longitude);
-        const radiusKm = Number(req.query.radius || 5);
-        const service = req.query.service || "all";
-        const page = Number(req.query.page || 1);
-        const limit = Number(req.query.limit || 10);
+  try {
+    const latitude = Number(req.query.latitude);
+    const longitude = Number(req.query.longitude);
+    const radiusKm = Number(req.query.radius || 5);
+    const service = req.query.service || "all";
+    const page = Number(req.query.page || 1);
+    const limit = Number(req.query.limit || 10);
 
-        // Validate coordinates.
-        if (
-            !Number.isFinite(latitude) ||
-            !Number.isFinite(longitude) ||
-            latitude < -90 ||
-            latitude > 90 ||
-            longitude < -180 ||
-            longitude > 180
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: "Valid latitude and longitude are required.",
-            });
-        }
-
-        if (![5, 10, 15].includes(radiusKm)) {
-            return res.status(400).json({
-                success: false,
-                message: "Radius must be 5, 10, or 15 kilometres.",
-            });
-        }
-
-        // Validate service filter.
-        if (!["all", "Phone Charging", "Pick Me Later"].includes(service)) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid store service filter.",
-            });
-        }
-
-        // Validate pagination.
-        if (!Number.isInteger(page) || page < 1) {
-            return res.status(400).json({
-                success: false,
-                message: "Page must be a positive integer.",
-            });
-        }
-
-        if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
-            return res.status(400).json({
-                success: false,
-                message: "Limit must be between 1 and 50.",
-            });
-        }
-
-        const activeStoreCondition = {
-            $or: [
-                { isActive: true },
-                { isActive: { $exists: false } },
-            ],
-        };
-
-        const nearbyQuery = service === "all"
-            ? activeStoreCondition
-            : {
-                $and: [
-                    activeStoreCondition,
-                    { services: service },
-                ],
-            };
-
-        const skip = (page - 1) * limit;
-
-        const result = await Store.aggregate([
-            {
-                $geoNear: {
-                    near: {
-                        type: "Point",
-                        coordinates: [longitude, latitude],
-                    },
-                    key: "location",
-                    distanceField: "distanceInMeters",
-                    maxDistance: radiusKm * 1000,
-                    spherical: true,
-                    query: nearbyQuery,
-                },
-            },
-            {
-                $facet: {
-                    metadata: [
-                        { $count: "totalStores" },
-                    ],
-                    data: [
-                        { $skip: skip },
-                        { $limit: limit },
-                        {
-                            $project: {
-                                name: 1,
-                                address: 1,
-                                addressLink: 1,
-                                location: 1,
-                                timings: 1,
-                                services: 1,
-                                weeklyTimings: 1,
-                                image: 1,
-                                images: 1,
-                                distanceInMeters: 1,
-                            },
-                        },
-                    ],
-                },
-            },
-        ]);
-
-        const totalStores = result[0].metadata[0]?.totalStores || 0;
-        const stores = result[0].data;
-        const totalPages = Math.max(1, Math.ceil(totalStores / limit));
-
-        return res.status(200).json({
-            success: true,
-            count: stores.length,
-            radiusKm,
-            pagination: {
-                totalStores,
-                totalPages,
-                currentPage: page,
-                limit,
-                hasNextPage: page < totalPages,
-                hasPrevPage: page > 1,
-            },
-            data: stores,
-        });
-    } catch (error) {
-        console.error(
-            "[NearbyStores] Nearby store search failed:",
-            error.message
-        );
-
-        return res.status(500).json({
-            success: false,
-            message: "Unable to find nearby stores. Please try again.",
-        });
+    // Validate coordinates.
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid latitude and longitude are required.",
+      });
     }
-};
 
+    if (![5, 10, 15].includes(radiusKm)) {
+      return res.status(400).json({
+        success: false,
+        message: "Radius must be 5, 10, or 15 kilometres.",
+      });
+    }
+
+    // Validate service filter.
+    if (!["all", "Phone Charging", "Pick Me Later"].includes(service)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid store service filter.",
+      });
+    }
+
+    // Validate pagination.
+    if (!Number.isInteger(page) || page < 1) {
+      return res.status(400).json({
+        success: false,
+        message: "Page must be a positive integer.",
+      });
+    }
+
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+      return res.status(400).json({
+        success: false,
+        message: "Limit must be between 1 and 50.",
+      });
+    }
+
+    const activeStoreCondition = {
+      $or: [{ isActive: true }, { isActive: { $exists: false } }],
+    };
+
+    const nearbyQuery =
+      service === "all"
+        ? activeStoreCondition
+        : {
+            $and: [activeStoreCondition, { services: service }],
+          };
+
+    const skip = (page - 1) * limit;
+
+    const result = await Store.aggregate([
+      {
+        $geoNear: {
+          near: {
+            type: "Point",
+            coordinates: [longitude, latitude],
+          },
+          key: "location",
+          distanceField: "distanceInMeters",
+          maxDistance: radiusKm * 1000,
+          spherical: true,
+          query: nearbyQuery,
+        },
+      },
+      {
+        $facet: {
+          metadata: [{ $count: "totalStores" }],
+          data: [
+            { $skip: skip },
+            { $limit: limit },
+            {
+              $project: {
+                name: 1,
+                address: 1,
+                addressLink: 1,
+                location: 1,
+                timings: 1,
+                services: 1,
+                weeklyTimings: 1,
+                image: 1,
+                images: 1,
+                distanceInMeters: 1,
+              },
+            },
+          ],
+        },
+      },
+    ]);
+
+    const totalStores = result[0].metadata[0]?.totalStores || 0;
+    const stores = result[0].data;
+    const totalPages = Math.max(1, Math.ceil(totalStores / limit));
+
+    return res.status(200).json({
+      success: true,
+      count: stores.length,
+      radiusKm,
+      pagination: {
+        totalStores,
+        totalPages,
+        currentPage: page,
+        limit,
+        hasNextPage: page < totalPages,
+        hasPrevPage: page > 1,
+      },
+      data: stores,
+    });
+  } catch (error) {
+    console.error("[NearbyStores] Nearby store search failed:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to find nearby stores. Please try again.",
+    });
+  }
+};
 
 // Calculate road distances for already-fetched nearby stores.
 const getNearbyStoreRoadDistances = async (req, res) => {

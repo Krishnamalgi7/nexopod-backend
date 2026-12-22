@@ -283,11 +283,11 @@ const getStoreProfileRequestById = async (req, res) => {
     }
 
     const request = await StoreProfileChangeRequest.findById(requestId)
-  .populate(
-    "storeId",
-    "name address contactNumber addressLink timings services weeklyTimings image images isActive",
-  )
-  .lean();
+      .populate(
+        "storeId",
+        "name address contactNumber addressLink timings services weeklyTimings image images isActive",
+      )
+      .lean();
 
     if (!request) {
       return res.status(404).json({
@@ -449,7 +449,7 @@ const approveStoreProfileRequest = async (req, res) => {
       name: store.name,
       address: store.address,
       addressLink: store.addressLink,
-        location: store.location?.toObject?.() || store.location,
+      location: store.location?.toObject?.() || store.location,
       contactNumber: store.contactNumber,
       timings: store.timings,
       isActive: store.isActive,

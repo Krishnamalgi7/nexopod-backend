@@ -46,11 +46,7 @@ router.post("/otp-status", getShopOwnerOtpStatus);
 router.post("/login", verifyOtpLimiter, loginShopOwner);
 
 // Get authenticated Shop Owner's store details
-router.get(
-  "/me",
-  shopOwnerVerify.allowInactive,
-  getShopOwnerDetails,
-);
+router.get("/me", shopOwnerVerify.allowInactive, getShopOwnerDetails);
 
 // Submit store profile changes for Super Admin verification.
 router.post(
@@ -76,18 +72,10 @@ router.get(
 );
 
 // Get dashboard data for the authenticated Shop Owner.
-router.get(
-  "/dashboard",
-  shopOwnerVerify.allowInactive,
-  getShopOwnerDashboard,
-);
+router.get("/dashboard", shopOwnerVerify.allowInactive, getShopOwnerDashboard);
 
 // Get bookings for the authenticated Shop Owner's store.
-router.get(
-  "/bookings",
-  shopOwnerVerify.allowInactive,
-  getShopOwnerBookings,
-);
+router.get("/bookings", shopOwnerVerify.allowInactive, getShopOwnerBookings);
 
 // Mark a Pick Me Later booking as collected.
 router.patch(
