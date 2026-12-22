@@ -73,7 +73,7 @@ const getPublicStores = async (req, res) => {
 
       Store.find(query)
         .select(
-          "name address addressLink timings services weeklyTimings image images createdAt",
+          "name address addressLink location timings services weeklyTimings image images createdAt",
         )
         .sort({ createdAt: -1 })
         .skip(skip)
