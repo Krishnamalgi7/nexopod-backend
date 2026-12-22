@@ -900,6 +900,8 @@ const getShopOwnerBookings = async (req, res) => {
     const cursor = req.query.cursor;
     const search = req.query.search?.trim();
     const status = req.query.status || "all";
+    const dateFilter = req.query.dateFilter || "all";
+    const selectedDate = req.query.date;
 
     // Validate pagination parameters.
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
@@ -925,9 +927,120 @@ const getShopOwnerBookings = async (req, res) => {
       });
     }
 
+    // Validate booking date filter.
+    if (!["all", "today", "last7days", "month", "year"].includes(dateFilter)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid booking date filter.",
+      });
+    }
+
+    const dateFormats = {
+      today: /^\d{4}-\d{2}-\d{2}$/,
+      month: /^\d{4}-\d{2}$/,
+      year: /^\d{4}$/,
+    };
+
+    if (
+      !["all", "last7days"].includes(dateFilter) &&
+      selectedDate !== undefined &&
+      (typeof selectedDate !== "string" ||
+        !dateFormats[dateFilter].test(selectedDate))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid selected booking date.",
+      });
+    }
+
+    // Calculate booking date range using Asia/Kolkata timezone.
+    const IST_OFFSET_MS = 330 * 60 * 1000;
+    const now = new Date();
+
+    let dateRangeStart;
+    let dateRangeEnd;
+
+    if (dateFilter === "all") {
+      // No date range is required when all bookings are requested.
+    } else if (dateFilter === "last7days") {
+      dateRangeEnd = now;
+      dateRangeStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    } else {
+      // Get the current date in Asia/Kolkata.
+      const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+
+      const currentYear = istNow.getUTCFullYear();
+      const currentMonth = istNow.getUTCMonth() + 1;
+      const currentDay = istNow.getUTCDate();
+
+      let year;
+      let month = 1;
+      let day = 1;
+
+      if (dateFilter === "today") {
+        const parts = (
+          selectedDate ||
+          `${currentYear}-${String(currentMonth).padStart(2, "0")}-${String(currentDay).padStart(2, "0")}`
+        )
+          .split("-")
+          .map(Number);
+
+        [year, month, day] = parts;
+      } else if (dateFilter === "month") {
+        const parts = (
+          selectedDate ||
+          `${currentYear}-${String(currentMonth).padStart(2, "0")}`
+        )
+          .split("-")
+          .map(Number);
+
+        [year, month] = parts;
+      } else {
+        year = Number(selectedDate || currentYear);
+      }
+
+      // Validate actual calendar values, not only the string format.
+      const validDate =
+        year >= 1000 &&
+        year <= 9999 &&
+        month >= 1 &&
+        month <= 12 &&
+        day >= 1 &&
+        day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+
+      if (!validDate) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid calendar date selected.",
+        });
+      }
+
+      const startUtc = Date.UTC(year, month - 1, day);
+
+      let endUtc;
+
+      if (dateFilter === "today") {
+        endUtc = startUtc + 24 * 60 * 60 * 1000;
+      } else if (dateFilter === "month") {
+        endUtc = Date.UTC(year, month, 1);
+      } else {
+        endUtc = Date.UTC(year + 1, 0, 1);
+      }
+
+      dateRangeStart = new Date(startUtc - IST_OFFSET_MS);
+      dateRangeEnd = new Date(endUtc - IST_OFFSET_MS);
+    }
+
     const query = {
       storeId: req.store._id,
     };
+
+    if (dateFilter !== "all") {
+      query.createdAt = {
+        $gte: dateRangeStart,
+        $lt: dateRangeEnd,
+      };
+    }
 
     if (service !== "all") {
       query.service = service;
@@ -1002,6 +1115,14 @@ const getShopOwnerBookings = async (req, res) => {
         {
           $match: {
             storeId: req.store._id,
+            ...(dateFilter !== "all"
+              ? {
+                  createdAt: {
+                    $gte: dateRangeStart,
+                    $lt: dateRangeEnd,
+                  },
+                }
+              : {}),
             ...(service !== "all" ? { service } : {}),
             ...(status !== "all" ? { status } : {}),
           },
