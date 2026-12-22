@@ -195,104 +195,149 @@ const getRoadDistances = async (latitude, longitude, stores) => {
 
 // Get active stores near the customer's current location.
 const getNearbyStores = async (req, res) => {
-  try {
-    const latitudeValue = req.query.latitude;
-    const longitudeValue = req.query.longitude;
-    const radiusValue = req.query.radius;
+    try {
+        const latitude = Number(req.query.latitude);
+        const longitude = Number(req.query.longitude);
+        const radiusKm = Number(req.query.radius || 5);
+        const service = req.query.service || "all";
+        const page = Number(req.query.page || 1);
+        const limit = Number(req.query.limit || 10);
 
-    if (
-      typeof latitudeValue !== "string" ||
-      latitudeValue.trim() === "" ||
-      typeof longitudeValue !== "string" ||
-      longitudeValue.trim() === ""
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Valid latitude and longitude are required.",
-      });
+        // Validate coordinates.
+        if (
+            !Number.isFinite(latitude) ||
+            !Number.isFinite(longitude) ||
+            latitude < -90 ||
+            latitude > 90 ||
+            longitude < -180 ||
+            longitude > 180
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid latitude and longitude are required.",
+            });
+        }
+
+        if (![5, 10, 15].includes(radiusKm)) {
+            return res.status(400).json({
+                success: false,
+                message: "Radius must be 5, 10, or 15 kilometres.",
+            });
+        }
+
+        // Validate service filter.
+        if (!["all", "Phone Charging", "Pick Me Later"].includes(service)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid store service filter.",
+            });
+        }
+
+        // Validate pagination.
+        if (!Number.isInteger(page) || page < 1) {
+            return res.status(400).json({
+                success: false,
+                message: "Page must be a positive integer.",
+            });
+        }
+
+        if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+            return res.status(400).json({
+                success: false,
+                message: "Limit must be between 1 and 50.",
+            });
+        }
+
+        const activeStoreCondition = {
+            $or: [
+                { isActive: true },
+                { isActive: { $exists: false } },
+            ],
+        };
+
+        const nearbyQuery = service === "all"
+            ? activeStoreCondition
+            : {
+                $and: [
+                    activeStoreCondition,
+                    { services: service },
+                ],
+            };
+
+        const skip = (page - 1) * limit;
+
+        const result = await Store.aggregate([
+            {
+                $geoNear: {
+                    near: {
+                        type: "Point",
+                        coordinates: [longitude, latitude],
+                    },
+                    key: "location",
+                    distanceField: "distanceInMeters",
+                    maxDistance: radiusKm * 1000,
+                    spherical: true,
+                    query: nearbyQuery,
+                },
+            },
+            {
+                $facet: {
+                    metadata: [
+                        { $count: "totalStores" },
+                    ],
+                    data: [
+                        { $skip: skip },
+                        { $limit: limit },
+                        {
+                            $project: {
+                                name: 1,
+                                address: 1,
+                                addressLink: 1,
+                                location: 1,
+                                timings: 1,
+                                services: 1,
+                                weeklyTimings: 1,
+                                image: 1,
+                                images: 1,
+                                distanceInMeters: 1,
+                            },
+                        },
+                    ],
+                },
+            },
+        ]);
+
+        const totalStores = result[0].metadata[0]?.totalStores || 0;
+        const stores = result[0].data;
+        const totalPages = Math.max(1, Math.ceil(totalStores / limit));
+
+        return res.status(200).json({
+            success: true,
+            count: stores.length,
+            radiusKm,
+            pagination: {
+                totalStores,
+                totalPages,
+                currentPage: page,
+                limit,
+                hasNextPage: page < totalPages,
+                hasPrevPage: page > 1,
+            },
+            data: stores,
+        });
+    } catch (error) {
+        console.error(
+            "[NearbyStores] Nearby store search failed:",
+            error.message
+        );
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to find nearby stores. Please try again.",
+        });
     }
-
-    const latitude = Number(latitudeValue);
-    const longitude = Number(longitudeValue);
-    const radiusKm = radiusValue === undefined ? 5 : Number(radiusValue);
-
-    // Validate coordinates.
-    if (
-      !Number.isFinite(latitude) ||
-      !Number.isFinite(longitude) ||
-      latitude < -90 ||
-      latitude > 90 ||
-      longitude < -180 ||
-      longitude > 180
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Valid latitude and longitude are required.",
-      });
-    }
-
-    // Allow only the supported search radiuses.
-    if (![5, 10, 15].includes(radiusKm)) {
-      return res.status(400).json({
-        success: false,
-        message: "Radius must be 5, 10, or 15 kilometres.",
-      });
-    }
-
-    const stores = await Store.aggregate([
-      {
-        $geoNear: {
-          near: {
-            type: "Point",
-            coordinates: [longitude, latitude],
-          },
-          key: "location",
-          distanceField: "distanceInMeters",
-          maxDistance: radiusKm * 1000,
-          spherical: true,
-          query: {
-            $or: [{ isActive: true }, { isActive: { $exists: false } }],
-          },
-        },
-      },
-      {
-        $project: {
-          name: 1,
-          address: 1,
-          addressLink: 1,
-          location: 1,
-          timings: 1,
-          services: 1,
-          weeklyTimings: 1,
-          image: 1,
-          images: 1,
-          distanceInMeters: 1,
-        },
-      },
-    ]);
-
-    const storesWithDistances = stores.map((store) => ({
-      ...store,
-      straightLineDistanceInMeters: store.distanceInMeters,
-      roadDistanceInMeters: null,
-      roadDurationInSeconds: null,
-    }));
-
-    return res.status(200).json({
-      success: true,
-      count: storesWithDistances.length,
-      radiusKm,
-      data: storesWithDistances,
-    });
-  } catch (error) {
-    console.error("[NearbyStores] Nearby store search failed:", error.message);
-
-    return res.status(500).json({
-      success: false,
-      message: "Unable to find nearby stores. Please try again.",
-    });
-  }
 };
+
 
 // Calculate road distances for already-fetched nearby stores.
 const getNearbyStoreRoadDistances = async (req, res) => {
