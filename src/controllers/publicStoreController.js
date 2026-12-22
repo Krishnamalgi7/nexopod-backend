@@ -8,8 +8,32 @@ const getPublicStores = async (req, res) => {
       typeof req.query.search === "string" ? req.query.search.trim() : "";
 
     const service = req.query.service || "all";
-    const page = Number(req.query.page || 1);
-    const limit = Number(req.query.limit || 10);
+const page = Number(req.query.page || 1);
+const limit = Number(req.query.limit || 10);
+
+const latitude =
+  req.query.latitude !== undefined ? Number(req.query.latitude) : null;
+
+const longitude =
+  req.query.longitude !== undefined ? Number(req.query.longitude) : null;
+
+const hasCoordinates = latitude !== null && longitude !== null;
+
+if (
+  (latitude !== null && !Number.isFinite(latitude)) ||
+  (longitude !== null && !Number.isFinite(longitude)) ||
+  (hasCoordinates &&
+    (latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180)) ||
+  ((latitude === null) !== (longitude === null))
+) {
+  return res.status(400).json({
+    success: false,
+    message: "Valid latitude and longitude are required.",
+  });
+}
 
     // 2. Validate the search and filter parameters.
     if (search.length > 100) {
@@ -67,19 +91,67 @@ const getPublicStores = async (req, res) => {
     const query = { $and: andConditions };
     const skip = (page - 1) * limit;
 
-    // 6. Fetch store records and total count together.
-    const [totalStores, stores] = await Promise.all([
-      Store.countDocuments(query),
+    // 6. Fetch stores and sort by straight-line distance when coordinates exist.
+let totalStores = 0;
+let stores = [];
 
-      Store.find(query)
-        .select(
-          "name address addressLink location timings services weeklyTimings image images createdAt",
-        )
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-    ]);
+if (hasCoordinates) {
+  const [result] = await Store.aggregate([
+    {
+      $geoNear: {
+        near: {
+          type: "Point",
+          coordinates: [longitude, latitude],
+        },
+        key: "location",
+        distanceField: "distanceInMeters",
+        spherical: true,
+        query,
+      },
+    },
+    {
+      $facet: {
+        metadata: [{ $count: "totalStores" }],
+        data: [
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $project: {
+              name: 1,
+              address: 1,
+              addressLink: 1,
+              location: 1,
+              timings: 1,
+              services: 1,
+              weeklyTimings: 1,
+              image: 1,
+              images: 1,
+              createdAt: 1,
+              distanceInMeters: 1,
+              straightLineDistanceInMeters: "$distanceInMeters",
+            },
+          },
+        ],
+      },
+    },
+  ]);
+
+  totalStores = result?.metadata?.[0]?.totalStores || 0;
+  stores = result?.data || [];
+} else {
+  [totalStores, stores] = await Promise.all([
+    Store.countDocuments(query),
+
+    Store.find(query)
+      .select(
+        "name address addressLink location timings services weeklyTimings image images createdAt",
+      )
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+  ]);
+}
 
     const totalPages = Math.max(1, Math.ceil(totalStores / limit));
 
