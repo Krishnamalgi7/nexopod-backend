@@ -114,6 +114,15 @@ const bookingSchema = new mongoose.Schema(
       },
     },
 
+    // Store the price applicable when the booking was created.
+    phoneChargingAmount: {
+      type: Number,
+      min: 0,
+      required: function () {
+        return this.service === "Phone Charging";
+      },
+    },
+
     // Calculated end time of the Phone Charging session.
     serviceEndAt: {
       type: Date,

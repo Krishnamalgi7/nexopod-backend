@@ -19,6 +19,7 @@ const {
 } = require("../utils/pickMeLaterPinUtils");
 const { getPickMeLaterSmsRecipients } = require("../utils/pickMeLaterSms");
 const pickMeLaterUploadRoot = path.resolve("uploads/pickme");
+const PHONE_CHARGING_PRICES = require("../config/phoneChargingPricing");
 
 const notifyStoreBooking = (event, booking, customerName) => {
   try {
@@ -179,6 +180,20 @@ const createPhoneChargingBooking = async (req, res) => {
       });
     }
 
+    // Get price from backend configuration.
+    const phoneChargingAmount = PHONE_CHARGING_PRICES[durationMinutes];
+
+    if (
+      typeof phoneChargingAmount !== "number" ||
+      !Number.isFinite(phoneChargingAmount) ||
+      phoneChargingAmount < 0
+    ) {
+      return res.status(500).json({
+        success: false,
+        message: "Phone Charging price is not configured.",
+      });
+    }
+
     if (
       typeof customerName !== "string" ||
       customerName.trim().length < 2 ||
@@ -318,6 +333,7 @@ const createPhoneChargingBooking = async (req, res) => {
             service: "Phone Charging",
             slotNumber,
             durationMinutes,
+            phoneChargingAmount,
             startAt: selectedStartAt,
             serviceEndAt,
           },
@@ -1225,7 +1241,6 @@ const getShopOwnerBookings = async (req, res) => {
   }
 };
 
-
 // Get bookings for a selected store from the Super Admin dashboard.
 const getSuperAdminStoreBookings = async (req, res) => {
   const { storeId } = req.params;
@@ -1241,7 +1256,6 @@ const getSuperAdminStoreBookings = async (req, res) => {
 
   return getShopOwnerBookings(req, res);
 };
-
 
 // Update a booking's status from the Shop Owner app.
 const updatePhoneChargingBookingStatus = async (req, res) => {
@@ -1347,7 +1361,6 @@ const updatePhoneChargingBookingStatus = async (req, res) => {
   }
 };
 
-
 // slot based 26-11-26
 const getPhoneChargingAvailability = async (req, res) => {
   try {
@@ -1452,6 +1465,7 @@ const getPhoneChargingAvailability = async (req, res) => {
       data: {
         date,
         capacity,
+        prices: PHONE_CHARGING_PRICES,
         slots,
       },
     });
