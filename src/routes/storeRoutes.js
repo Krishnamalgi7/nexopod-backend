@@ -23,6 +23,10 @@ const {
   markAllSuperAdminStoreProfileNotificationsRead,
 } = require("../controllers/superAdminStoreProfileNotificationController");
 
+const {
+  getSuperAdminStoreBookings,
+} = require("../controllers/bookingController");
+
 const superAdminVerify = require("../middleware/authMiddleware");
 const uploadStoreImages = require("../middleware/uploadStoreImages");
 
@@ -36,6 +40,13 @@ router.get("/get-store-stats", superAdminVerify, getStoreStats);
 
 // Get all stores with search, filters and pagination
 router.get("/get-all-stores", superAdminVerify, getStores);
+
+// Get booking history for a selected store (Super Admin only).
+router.get(
+  "/:storeId/bookings",
+  superAdminVerify,
+  getSuperAdminStoreBookings,
+);
 
 // Create a new store
 router.post("/create-store", superAdminVerify, uploadStoreImages, createStore);

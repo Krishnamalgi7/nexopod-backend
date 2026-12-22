@@ -368,6 +368,16 @@ const createPhoneChargingBooking = async (req, res) => {
   }
 };
 
+// Create a Phone Charging booking for the authenticated Shop Owner.
+const createShopOwnerPhoneChargingBooking = (req, res) => {
+  req.body = {
+    ...req.body,
+    storeId: req.store._id.toString(),
+  };
+
+  return createPhoneChargingBooking(req, res);
+};
+
 // Create a Pick Me Later storage booking.
 const createPickMeLaterBooking = async (req, res) => {
   let photoFolderPath = null;
@@ -1215,6 +1225,24 @@ const getShopOwnerBookings = async (req, res) => {
   }
 };
 
+
+// Get bookings for a selected store from the Super Admin dashboard.
+const getSuperAdminStoreBookings = async (req, res) => {
+  const { storeId } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(storeId)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid store ID.",
+    });
+  }
+
+  req.store = { _id: new mongoose.Types.ObjectId(storeId) };
+
+  return getShopOwnerBookings(req, res);
+};
+
+
 // Update a booking's status from the Shop Owner app.
 const updatePhoneChargingBookingStatus = async (req, res) => {
   try {
@@ -1318,6 +1346,7 @@ const updatePhoneChargingBookingStatus = async (req, res) => {
     });
   }
 };
+
 
 // slot based 26-11-26
 const getPhoneChargingAvailability = async (req, res) => {
@@ -2483,8 +2512,19 @@ const collectPickMeLaterItems = async (req, res) => {
   }
 };
 
+// Create a Pick Me Later booking for the authenticated Shop Owner.
+const createShopOwnerPickMeLaterBooking = (req, res) => {
+  req.body = {
+    ...req.body,
+    storeId: req.store._id.toString(),
+  };
+
+  return createPickMeLaterBooking(req, res);
+};
+
 module.exports = {
   createPhoneChargingBooking,
+  createShopOwnerPhoneChargingBooking,
   getShopOwnerBookings,
   updatePhoneChargingBookingStatus,
   getPhoneChargingAvailability,
@@ -2497,4 +2537,6 @@ module.exports = {
   verifyPickMeLaterCustomer,
   getPickMeLaterCollectionSummary,
   collectPickMeLaterItems,
+  getSuperAdminStoreBookings,
+  createShopOwnerPickMeLaterBooking,
 };

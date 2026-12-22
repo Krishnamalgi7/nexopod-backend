@@ -11,6 +11,8 @@ const {
 const {
   getShopOwnerBookings,
   updatePhoneChargingBookingStatus,
+  createShopOwnerPhoneChargingBooking,
+  createShopOwnerPickMeLaterBooking,
 } = require("../controllers/bookingController");
 
 const {
@@ -37,6 +39,7 @@ const {
 
 const shopOwnerVerify = require("../middleware/shopOwnerVerify");
 const uploadStoreImages = require("../middleware/uploadStoreImages");
+const uploadPickMeLaterImages = require("../middleware/uploadPickMeLaterImages");
 const router = express.Router();
 
 router.post("/send-otp", sendOtpLimiter, sendShopOwnerOtp);
@@ -76,6 +79,21 @@ router.get("/dashboard", shopOwnerVerify.allowInactive, getShopOwnerDashboard);
 
 // Get bookings for the authenticated Shop Owner's store.
 router.get("/bookings", shopOwnerVerify.allowInactive, getShopOwnerBookings);
+
+// Create a Phone Charging walk-in booking for the authenticated store.
+router.post(
+  "/bookings/phone-charging",
+  shopOwnerVerify,
+  createShopOwnerPhoneChargingBooking,
+);
+
+// Create a Pick Me Later walk-in booking for the authenticated store.
+router.post(
+  "/bookings/pick-me-later",
+  shopOwnerVerify,
+  uploadPickMeLaterImages,
+  createShopOwnerPickMeLaterBooking,
+);
 
 // Mark a Pick Me Later booking as collected.
 router.patch(
