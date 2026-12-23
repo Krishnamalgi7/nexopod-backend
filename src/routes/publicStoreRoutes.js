@@ -6,6 +6,7 @@ const {
   getPublicStoreById,
   getPublicStoreByCode,
   getNearbyStoreRoadDistances,
+  getCustomerLocationName,
 } = require("../controllers/publicStoreController");
 
 const {
@@ -25,6 +26,9 @@ router.post("/nearby/road-distances", getNearbyStoreRoadDistances);
 
 // Get public Store details using its QR code.
 router.get("/qr/:storeCode", getPublicStoreByCode);
+
+// Customer location reverse Geocoding route ( optional anyway )
+router.get("/location-name", getCustomerLocationName);
 
 // Get public details of a single Store.
 router.get("/:storeId", getPublicStoreById);

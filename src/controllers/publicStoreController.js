@@ -552,6 +552,71 @@ const getPublicStoreByCode = async (req, res) => {
   }
 };
 
+// Resolve a readable locality from customer coordinates using OpenStreetMap. // Customer location reverse Geocoding route ( optional anyway )
+const getCustomerLocationName = async (req, res) => {
+  try {
+    const latitude = Number(req.query.latitude);
+    const longitude = Number(req.query.longitude);
+
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid latitude and longitude are required.",
+      });
+    }
+
+    const url = new URL("https://nominatim.openstreetmap.org/reverse");
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("lat", String(latitude));
+    url.searchParams.set("lon", String(longitude));
+    url.searchParams.set("zoom", "16");
+    url.searchParams.set("addressdetails", "1");
+
+    const response = await fetch(url.toString(), {
+      headers: {
+        "User-Agent": "NexoPod/1.0 (customer location lookup)",
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Nominatim returned HTTP ${response.status}`);
+    }
+
+    const result = await response.json();
+    const address = result.address || {};
+
+    const locality =
+      address.suburb ||
+      address.neighbourhood ||
+      address.city_district ||
+      address.town ||
+      address.city ||
+      address.village ||
+      address.county ||
+      null;
+
+    return res.status(200).json({
+      success: true,
+      data: { locality },
+    });
+  } catch (error) {
+    console.error("[CustomerLocation] Reverse geocoding failed:", error.message);
+
+    return res.status(502).json({
+      success: false,
+      message: "Unable to resolve your current area.",
+    });
+  }
+};
+
 // 13. Export public Store controller functions.
 module.exports = {
   getPublicStores,
@@ -560,4 +625,5 @@ module.exports = {
   getNearbyStores,
   getRoadDistances,
   getNearbyStoreRoadDistances,
+  getCustomerLocationName,
 };
