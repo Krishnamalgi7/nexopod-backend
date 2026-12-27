@@ -156,6 +156,7 @@ const createPhoneChargingBooking = async (req, res) => {
       durationMinutes,
       customerName,
       customerPhone,
+      pin,
     } = req.body;
 
     if (
@@ -211,6 +212,16 @@ const createPhoneChargingBooking = async (req, res) => {
         message: "Enter a valid 10-digit phone number.",
       });
     }
+
+    if (typeof pin !== "string" || !/^\d{4}$/.test(pin)) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a valid 4-digit PIN.",
+      });
+    }
+
+    const pinHash = await hashPickupPin(pin);
+    const pinEncrypted = encryptPickupPin(pin);
 
     const store = await Store.findOne({
       _id: storeId,
@@ -330,6 +341,9 @@ const createPhoneChargingBooking = async (req, res) => {
             customerId: null,
             customerName: customerName.trim(),
             customerPhone,
+            pinHash,
+            pinEncrypted,
+            pinAttempts: 0,
             service: "Phone Charging",
             slotNumber,
             durationMinutes,
@@ -367,10 +381,14 @@ const createPhoneChargingBooking = async (req, res) => {
 
     await createStoreNotification("new_booking", booking, customerName.trim());
 
+    const bookingResponse = booking.toObject();
+    delete bookingResponse.pinHash;
+    delete bookingResponse.pinEncrypted;
+
     return res.status(201).json({
       success: true,
       message: "Phone Charging session started successfully.",
-      data: booking,
+      data: bookingResponse,
     });
   } catch (error) {
     console.error("[Booking] Phone Charging booking failed:", error.message);
