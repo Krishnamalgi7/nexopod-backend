@@ -1,6 +1,6 @@
 
 // Main switch for the entire Support feature.
-// Set to true to enable Support, false to disable it.
+// Set to true to enable Support, false to disable, no frontend work needed to hide.
 const SUPPORT_FEATURE_ENABLED = true;
 
 // Automatically delete support requests and their uploaded images after:
