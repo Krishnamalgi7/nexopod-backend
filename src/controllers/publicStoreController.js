@@ -1,5 +1,6 @@
 const Store = require("../models/Store");
 const mongoose = require("mongoose");
+const { fetchNominatimLocality } = require("../utils/nominatimUtils");
 
 // 1. Get active stores for the Customer app.
 const getPublicStores = async (req, res) => {
@@ -572,43 +573,17 @@ const getCustomerLocationName = async (req, res) => {
       });
     }
 
-    const url = new URL("https://nominatim.openstreetmap.org/reverse");
-    url.searchParams.set("format", "jsonv2");
-    url.searchParams.set("lat", String(latitude));
-    url.searchParams.set("lon", String(longitude));
-    url.searchParams.set("zoom", "16");
-    url.searchParams.set("addressdetails", "1");
-
-    const response = await fetch(url.toString(), {
-      headers: {
-        "User-Agent": "NexoPod/1.0 (customer location lookup)",
-      },
-      signal: AbortSignal.timeout(5000),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Nominatim returned HTTP ${response.status}`);
-    }
-
-    const result = await response.json();
-    const address = result.address || {};
-
-    const locality =
-      address.suburb ||
-      address.neighbourhood ||
-      address.city_district ||
-      address.town ||
-      address.city ||
-      address.village ||
-      address.county ||
-      null;
+    const locality = await fetchNominatimLocality(latitude, longitude);
 
     return res.status(200).json({
       success: true,
       data: { locality },
     });
   } catch (error) {
-    console.error("[CustomerLocation] Reverse geocoding failed:", error.message);
+    console.error(
+      "[CustomerLocation] Reverse geocoding failed:",
+      error.message,
+    );
 
     return res.status(502).json({
       success: false,
