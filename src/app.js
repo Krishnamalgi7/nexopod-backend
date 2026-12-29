@@ -9,6 +9,8 @@ const customerRoutes = require("./routes/customerRoutes");
 const roleAuthRoutes = require("./routes/roleAuthRoutes");
 const publicStoreRoutes = require("./routes/publicStoreRoutes");
 const bookingRoutes = require("./routes/bookingRoutes");
+const supportPublicRoutes = require("./routes/supportPublicRoutes");
+const supportRoutes = require("./routes/supportRoutes");
 
 const app = express();
 
@@ -24,6 +26,10 @@ app.use(express.json({ limit: "10kb" }));
 
 // Authentication APIs
 app.use("/api/auth", authRoutes);
+
+// Support APIs
+app.use("/api/support", supportPublicRoutes);
+app.use("/api/stores/support", supportRoutes);
 
 // Store APIs
 app.use("/api/stores", storeRoutes);

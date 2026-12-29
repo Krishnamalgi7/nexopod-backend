@@ -8,6 +8,10 @@ const {
   startPhoneChargingCompletionJob,
 } = require("./jobs/completeExpiredPhoneChargingBookings");
 
+const {
+  startSupportCleanupJob,
+} = require("./jobs/cleanupExpiredSupportRequests");
+
 const PORT = process.env.PORT || 5000;
 
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
@@ -23,6 +27,7 @@ const startServer = async () => {
   try {
     await connectDB();
     startPhoneChargingCompletionJob();
+startSupportCleanupJob();
 
     httpServer.listen(PORT, () => {
       console.log(`NexoPod server running on port ${PORT}`);
