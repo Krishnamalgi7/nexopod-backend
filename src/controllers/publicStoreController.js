@@ -1,5 +1,6 @@
 const Store = require("../models/Store");
 const mongoose = require("mongoose");
+const jwt = require("jsonwebtoken");
 const { fetchNominatimLocality } = require("../utils/nominatimUtils");
 
 // 1. Get active stores for the Customer app.
@@ -553,6 +554,82 @@ const getPublicStoreByCode = async (req, res) => {
   }
 };
 
+// Issue a short-lived authorization token after validating the Store QR code.
+const authorizeStoreByQr = async (req, res) => {
+  try {
+    const storeCode =
+      typeof req.params.storeCode === "string"
+        ? req.params.storeCode.trim().toUpperCase()
+        : "";
+
+    const { expectedStoreId } = req.body;
+
+    if (!/^[A-F0-9]{32}$/.test(storeCode)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid Store QR code.",
+      });
+    }
+
+    if (
+      typeof expectedStoreId !== "string" ||
+      !mongoose.Types.ObjectId.isValid(expectedStoreId)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid expected Store ID is required.",
+      });
+    }
+
+    const store = await Store.findOne({
+      storeCode,
+      isActive: true,
+    }).select("_id");
+
+    if (!store) {
+      return res.status(404).json({
+        success: false,
+        message: "Store not found or currently unavailable.",
+      });
+    }
+
+    if (store._id.toString() !== expectedStoreId) {
+      return res.status(403).json({
+        success: false,
+        message: "The scanned QR code does not belong to the selected Store.",
+      });
+    }
+
+    const authorizationToken = jwt.sign(
+      {
+        purpose: "storeQrAuthorization",
+        storeId: store._id.toString(),
+      },
+      process.env.JWT_SECRET,
+      {
+        expiresIn: "30m",
+      },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Store QR authorization successful.",
+      data: {
+        authorizationToken,
+        storeId: store._id,
+        expiresIn: 1800,
+      },
+    });
+  } catch (error) {
+    console.error("[Store QR Authorization] Failed:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to authorize the Store QR code. Please try again.",
+    });
+  }
+};
+
 // Resolve a readable locality from customer coordinates using OpenStreetMap. // Customer location reverse Geocoding route ( optional anyway )
 const getCustomerLocationName = async (req, res) => {
   try {
@@ -601,4 +678,5 @@ module.exports = {
   getRoadDistances,
   getNearbyStoreRoadDistances,
   getCustomerLocationName,
+  authorizeStoreByQr,
 };

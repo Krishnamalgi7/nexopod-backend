@@ -1784,6 +1784,16 @@ const verifyPickMeLaterCustomer = async (req, res) => {
       });
     }
 
+    if (
+      !req.storeQrAuthorization ||
+      req.storeQrAuthorization.storeId !== booking.storeId.toString()
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Please scan the QR code of the Store linked to this booking.",
+      });
+    }
+
     const isPinValid = await bcrypt.compare(pin, booking.pinHash);
 
     if (!isPinValid) {
@@ -1903,6 +1913,16 @@ const verifyPickMeLaterPicker = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Pickup link is invalid or expired.",
+      });
+    }
+
+    if (
+      !req.storeQrAuthorization ||
+      req.storeQrAuthorization.storeId !== booking.storeId.toString()
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Please scan the QR code of the Store linked to this booking.",
       });
     }
 
@@ -2026,7 +2046,6 @@ const verifyPickMeLaterPicker = async (req, res) => {
 };
 
 // Verify a picker using the Store QR flow and issue an independent collection session.
-
 const verifyPickMeLaterPickerByStore = async (req, res) => {
   try {
     const { storeId, pickerPhone, pin } = req.body;
@@ -2278,6 +2297,105 @@ const verifyPickMeLaterPickerByStore = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Unable to verify pickup.",
+    });
+  }
+};
+
+// Resolve the Store linked to a Pick Me Later pickup link.
+const resolvePickMeLaterPickup = async (req, res) => {
+  try {
+    const { token, bookingReference } = req.body;
+
+    if (
+      (typeof token !== "string" || !/^[a-fA-F0-9]{64}$/.test(token)) &&
+      (typeof bookingReference !== "string" ||
+        !/^NXP-[0-9]{8}$/.test(bookingReference.trim()))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pickup link.",
+      });
+    }
+
+    if (token && bookingReference) {
+      return res.status(400).json({
+        success: false,
+        message: "Provide only one pickup link identifier.",
+      });
+    }
+
+    const now = new Date();
+
+    const bookingQuery = {
+      service: "Pick Me Later",
+      status: "confirmed",
+    };
+
+    if (token) {
+      bookingQuery.pickerTokenHash = hashPickerToken(token);
+      bookingQuery.assignPicker = true;
+      bookingQuery.pickerTokenExpiresAt = { $gt: now };
+    } else {
+      bookingQuery.bookingReference = bookingReference.trim();
+    }
+
+    const booking = await Booking.findOne(bookingQuery).select("storeId");
+
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        message: "Pickup link is invalid, expired, or booking is unavailable.",
+      });
+    }
+
+    const store = await Store.findOne({
+      _id: booking.storeId,
+      isActive: true,
+      services: "Pick Me Later",
+    }).select(
+      "storeCode name address addressLink contactNumber timings services weeklyTimings image images",
+    );
+
+    if (!store) {
+      return res.status(404).json({
+        success: false,
+        message: "The Store is unavailable for Pick Me Later.",
+      });
+    }
+
+    const currentDay = getLocalDateTime(new Date()).day;
+    const todayTiming = store.weeklyTimings?.[currentDay];
+    const isOpen = Boolean(todayTiming && !todayTiming.isClosed);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        store: {
+          _id: store._id,
+          storeCode: store.storeCode,
+          name: store.name,
+          address: store.address,
+          addressLink: store.addressLink,
+                    contactNumber: store.contactNumber,
+          timings: store.timings,
+          services: store.services,
+          weeklyTimings: store.weeklyTimings,
+          image: store.image,
+          images: store.images,
+          isOpen,
+          currentDay,
+        },
+      },
+    });
+  } catch (error) {
+    console.error(
+      "[Pick Me Later] Pickup Store resolution failed:",
+      error.message,
+    );
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load pickup Store details.",
     });
   }
 };
@@ -2565,6 +2683,7 @@ module.exports = {
   getPickMeLaterAvailability,
   cancelCustomerBooking,
   verifyPickMeLaterPicker,
+  resolvePickMeLaterPickup,
   verifyPickMeLaterPickerByStore,
   verifyPickMeLaterCustomer,
   getPickMeLaterCollectionSummary,

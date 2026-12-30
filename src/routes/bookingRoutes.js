@@ -4,6 +4,7 @@ const {
   createPhoneChargingBooking,
   createPickMeLaterBooking,
   verifyPickMeLaterPicker,
+  resolvePickMeLaterPickup,
   verifyPickMeLaterPickerByStore,
   verifyPickMeLaterCustomer,
   getPickMeLaterCollectionSummary,
@@ -12,36 +13,51 @@ const {
 
 const { verifyOtpLimiter } = require("../middleware/otpRateLimit");
 const pickerSessionVerify = require("../middleware/pickerSessionVerify");
+const storeQrVerify = require("../middleware/storeQrVerify");
 const uploadPickMeLaterImages = require("../middleware/uploadPickMeLaterImages");
 const router = express.Router();
 
-// Create a Phone Charging booking.
-router.post("/phone-charging", createPhoneChargingBooking);
+// Create a Phone Charging booking after Store QR authorization.
+router.post(
+  "/phone-charging",
+  storeQrVerify,
+  createPhoneChargingBooking,
+);
 
-// Create a Pick Me Later storage booking with item photos.
+// Create a Pick Me Later booking after Store QR authorization.
 router.post(
   "/pick-me-later",
   uploadPickMeLaterImages,
+  storeQrVerify,
   createPickMeLaterBooking,
 );
 
-// Verify the nominated picker using their direct link and PIN.
+// Resolve the Store associated with a Pick Me Later pickup link.
+router.post(
+  "/pick-me-later/resolve",
+  resolvePickMeLaterPickup,
+);
+
+// Verify the nominated picker using their direct link, Store QR, and PIN.
 router.post(
   "/pick-me-later/verify/:token",
+  storeQrVerify,
   verifyOtpLimiter,
   verifyPickMeLaterPicker,
 );
 
-// Verify the customer for self-collection using their booking reference and PIN.
+// Verify the customer for self-collection using Store QR and PIN.
 router.post(
   "/pick-me-later/customer/verify",
+  storeQrVerify,
   verifyOtpLimiter,
   verifyPickMeLaterCustomer,
 );
 
-// Verify the nominated picker using Store QR, mobile number, and PIN.
+// Verify the nominated picker after Store QR authorization.
 router.post(
   "/pick-me-later/verify-by-store",
+  storeQrVerify,
   verifyOtpLimiter,
   verifyPickMeLaterPickerByStore,
 );
