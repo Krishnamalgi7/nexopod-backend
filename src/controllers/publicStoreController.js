@@ -498,9 +498,25 @@ const getPublicStoreById = async (req, res) => {
     }
 
     // 12. Return the public Store details.
+       // Calculate whether the Store is open on the current day (IST).
+    const currentDay = new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      weekday: "long",
+    })
+      .format(new Date())
+      .toLowerCase();
+
+    const todayTiming = store.weeklyTimings?.[currentDay];
+    const isOpen = Boolean(todayTiming && !todayTiming.isClosed);
+
+    // Return the public Store details with today's opening status.
     return res.status(200).json({
       success: true,
-      data: store,
+      data: {
+        ...store,
+        isOpen,
+        currentDay,
+      },
     });
   } catch (error) {
     console.error("[PublicStores] Store details fetch failed:", error.message);
