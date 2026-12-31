@@ -1,6 +1,8 @@
 const jwt = require("jsonwebtoken");
 const Customer = require("../models/Customer");
 const Store = require("../models/Store");
+const { sendSms } = require("../services/smsService");
+const { buildOtpSms } = require("../services/smsTemplates");
 
 const roleAuthOtps = new Map();
 const OTP_VALIDITY_MS = 2 * 60 * 1000;
@@ -33,11 +35,30 @@ const sendRoleOtp = async (req, res) => {
       });
     }
 
-    roleAuthOtps.set(phone.trim(), {
+        roleAuthOtps.set(phone.trim(), {
       otp: developmentOtp,
       expiresAt: Date.now() + OTP_VALIDITY_MS,
       attempts: 0,
     });
+
+    // Send Customer / shared-role OTP through the configured SMS service.
+    try {
+      const message = buildOtpSms({
+        otp: developmentOtp,
+        validityMinutes: 2,
+      });
+
+      const smsResult = await sendSms({
+        to: phone.trim(),
+        message,
+        purpose: "customer_role_otp",
+      });
+
+      console.info("[RoleAuth] OTP SMS status:", smsResult.status);
+    } catch (smsError) {
+      // Keep the generated OTP valid even if SMS delivery fails.
+      console.error("[RoleAuth] OTP SMS failed:", smsError.message);
+    }
 
     return res.status(200).json({
       success: true,

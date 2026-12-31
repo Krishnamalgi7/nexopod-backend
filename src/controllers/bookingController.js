@@ -18,6 +18,8 @@ const {
   encryptPickerToken,
 } = require("../utils/pickMeLaterPinUtils");
 const { getPickMeLaterSmsRecipients } = require("../utils/pickMeLaterSms");
+const { sendSms } = require("../services/smsService");
+const { buildPickMeLaterSms } = require("../services/smsTemplates");
 const pickMeLaterUploadRoot = path.resolve("uploads/pickme");
 const PHONE_CHARGING_PRICES = require("../config/phoneChargingPricing");
 
@@ -863,19 +865,40 @@ const createPickMeLaterBooking = async (req, res) => {
 
     const selfCollectionAccessLink = `${frontendUrl}/picker/verify?bookingReference=${encodeURIComponent(booking.bookingReference)}`;
 
-    // SMS recipients for future provider integration.
-    const smsRecipients = getPickMeLaterSmsRecipients(booking, {
-      pickerAccessLink,
-      selfCollectionAccessLink,
-      pickupPin: customerPickupPin,
+    // Prepare and send Pick Me Later SMS notifications.
+const smsRecipients = getPickMeLaterSmsRecipients(booking, {
+  pickerAccessLink,
+  selfCollectionAccessLink,
+  pickupPin: customerPickupPin,
+});
+
+for (const recipient of smsRecipients) {
+  try {
+    const message = buildPickMeLaterSms({
+      recipientType: recipient.recipientType,
+      bookingReference: recipient.bookingReference,
+      accessLink: recipient.accessLink,
+      pickupPin: recipient.pickupPin,
     });
 
-    if (smsRecipients.length > 0) {
-      console.info(
-        `[Pick Me Later] SMS recipients prepared: ${smsRecipients.length}`,
-        smsRecipients.map((recipient) => recipient.recipientType),
-      );
-    }
+    const result = await sendSms({
+      to: recipient.phone,
+      message,
+      purpose: `pick_me_later_${recipient.recipientType}`,
+    });
+
+    console.info("[Pick Me Later SMS]", {
+      recipientType: recipient.recipientType,
+      status: result.status,
+    });
+  } catch (smsError) {
+    // SMS failure must not cancel an already-created booking.
+    console.error("[Pick Me Later SMS] Delivery failed:", {
+      recipientType: recipient.recipientType,
+      message: smsError.message,
+    });
+  }
+}
 
     // Development testing only: display the appropriate collection link.
     if (process.env.NODE_ENV !== "production") {

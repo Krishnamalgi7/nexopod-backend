@@ -13,9 +13,9 @@ const getEncryptionKey = () => {
   return Buffer.from(key, "hex");
 };
 
-// Generate a cryptographically secure six-digit PIN.
+// Generate a cryptographically secure four-digit PIN.
 const generatePickupPin = () => {
-  return String(crypto.randomInt(100000, 1000000));
+  return String(crypto.randomInt(1000, 10000));
 };
 
 // Generate a secure, URL-safe token for the pickup link.

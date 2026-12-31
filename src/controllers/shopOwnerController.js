@@ -2,6 +2,8 @@ const jwt = require("jsonwebtoken");
 const bcrypt = require("bcrypt");
 const Store = require("../models/Store");
 const Booking = require("../models/Booking");
+const { sendSms } = require("../services/smsService");
+const { buildOtpSms } = require("../services/smsTemplates");
 
 // Store temporary development OTP sessions.
 const OTP_VALIDITY_MS = 2 * 60 * 1000;
@@ -40,6 +42,9 @@ const sendShopOwnerOtp = async (req, res) => {
 
     // Generate the configured development OTP.
     const developmentOtp = process.env.SHOP_OWNER_DEV_OTP || "1234";
+    // const developmentOtp = Math.floor(1000 + Math.random() * 9000).toString();
+
+    console.log("[ShopOwner] Generated OTP:", developmentOtp);
 
     if (!/^[0-9]{4}$/.test(developmentOtp)) {
       return res.status(500).json({
@@ -52,9 +57,28 @@ const sendShopOwnerOtp = async (req, res) => {
     store.otp = await bcrypt.hash(developmentOtp, 12);
     store.expiresAt = new Date(Date.now() + OTP_VALIDITY_MS);
 
-    await store.save();
+        await store.save();
 
     console.log("[ShopOwner] OTP stored successfully.");
+
+    // Send Shop Owner OTP through the configured SMS service.
+    try {
+      const message = buildOtpSms({
+        otp: developmentOtp,
+        validityMinutes: 2,
+      });
+
+      const smsResult = await sendSms({
+        to: phone.trim(),
+        message,
+        purpose: "shop_owner_otp",
+      });
+
+      console.info("[ShopOwner] OTP SMS status:", smsResult.status);
+    } catch (smsError) {
+      // Keep the generated OTP valid even if SMS delivery fails.
+      console.error("[ShopOwner] OTP SMS failed:", smsError.message);
+    }
 
     return res.status(200).json({
       success: true,
